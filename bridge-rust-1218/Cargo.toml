@@ -1,0 +1,65 @@
+[package]
+name = "mistcraft-bridge"
+version = "0.1.0"
+edition = "2021"
+
+# ⚠ 状态：**当前编不出来，产物不存在**（2026-12-02）。
+#
+# azalea 0.14.0+mc1.21.8 的依赖链和现在的 crates.io 生态冲突，无解：
+#   azalea-auth 0.14 无条件依赖 rsa ^0.10.0-rc.8，并且硬钉 signature =3.0.0-rc.4；
+#   rsa 0.10.0-rc.9 只能配 crypto-bigint 0.7.0-rc.10（唯一还带 "rand" feature 的版本）；
+#   而 crypto-bigint 0.7.0-rc.10 与新 rand_core 0.10.1 语义不兼容
+#   （random_mod 里 `&mut R` 推不出 TryRngCore，24 处 E0277/E0221）。
+# 想让它用 rand_core 0.10.0-rc-5 又不行 —— reqwest（azalea-client 依赖）会把
+# quinn -> rand 0.10.4 -> rand_core 0.10.1 带进来，同一个 semver 域只能有一个版本。
+#
+# 试过但没用的：关 azalea 的 online-mode（rsa 不是 optional，绕不开）、
+# 把 reqwest 钉到 0.12.15（quinn 变 optional，但 lock 解析仍受约束）、
+# 把 quinn-proto 降级（reqwest 0.12.28 要求 ^0.11.18）、
+# vendor 一份 crypto-bigint rc.10 改那 4 处 `&mut rng`（改完还剩 24 处别的不兼容）。
+#
+# 结论：等上游出兼容 rsa 正式版的 azalea 0.14.x 再编。
+# 在那之前，1.21.8 服务器走 Go 后端（1.20.1）—— 这类服一般装了 ViaVersion，能进，
+# auto 模式会自动落到 Go 上。
+
+[[bin]]
+name = "mistcraft-bridge"
+path = "src/main.rs"
+
+[dependencies]
+# 1.21.8 对应 azalea 0.14.0（crates.io 上是 0.14.0+mc1.21.8）。
+# 这份工程和 bridge-rust-12111 是同一套代码，只是锁在 1.21.8 协议上。
+#
+# 关于 features：这里关掉了 azalea / azalea-client / azalea-protocol 的默认 features
+# （默认会带 online-mode 和 log）。关 online-mode 是想去掉 rsa 那条链，但没用 ——
+# azalea-auth 无条件依赖 rsa，绕不开；log 关掉是为了不让 bevy_log 往 stdout 打日志
+# 污染 NDJSON 协议流。
+azalea = { version = "0.14.0", default-features = false, features = ["serde", "packet-event"] }
+azalea-client = { version = "0.14.0", default-features = false, features = ["packet-event"] }
+azalea-entity = "0.14.0"
+# ping 用：SRV 解析和 ServerAddr 都在这里
+azalea-protocol = { version = "0.14.0", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "sync", "time", "net"] }
+serde_json = "1"
+anyhow = "1"
+# 调试用：RUST_LOG=azalea=debug 时把连接过程打到 stderr（不影响 stdout 的 JSON 协议流）
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# ── 依赖钉版本（改之前先看这里的理由）──────────────────────────────
+# reqwest 0.12.28 起把 quinn 从 optional 改成必需依赖，于是无条件拽进
+# rand 0.10.4 -> rand_core 0.10.1。而 azalea-auth 0.14 硬要求
+# rsa =0.10.0-rc.8+ / signature =3.0.0-rc.4，rsa 又只能配
+# crypto-bigint 0.7.0-rc.10（唯一还有 "rand" feature 的版本），
+# 它跟 rand_core 0.10.1 的 TryRngCore 语义不兼容 —— 编译直接报
+# E0277 / E0221（"the trait bound R: TryRngCore is not satisfied"）。
+# 这里不直接依赖 reqwest，而是生成 lock 后用
+#   cargo +nightly update -p reqwest --precise 0.12.15
+# 把它钉在 quinn 仍是 optional 的那一版（该结果会写进 Cargo.lock，别删 lock）。
+
+[profile.release]
+opt-level = "z"     # 体积优先
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

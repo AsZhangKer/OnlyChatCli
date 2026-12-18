@@ -1,0 +1,14 @@
+{
+  "name": "mccli-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Protocol backend for mccli (C++ TUI frontend)",
+  "main": "bridge.js",
+  "dependencies": {
+    "minecraft-protocol": "^1.54.0",
+    "mineflayer": "^4.20.0",
+    "prismarine-chat": "^1.11.0",
+    "minecraft-data": "^3.60.0"
+  }
+}

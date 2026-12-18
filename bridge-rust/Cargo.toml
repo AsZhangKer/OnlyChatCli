@@ -1,0 +1,40 @@
+[package]
+name = "mistcraft-bridge"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "mistcraft-bridge"
+path = "src/main.rs"
+
+[dependencies]
+# azalea 的正式发布版只到 26.1，main 分支已经跟到 26.3（Cargo.toml 里写着
+# version = "0.16.0+mc26.3"），所以这里用 git 依赖直接拿最新协议实现。
+azalea = { git = "https://github.com/azalea-rs/azalea", branch = "main" }
+# 下面几个是 azalea 的子 crate，用到的类型直接定义在里面，azalea 顶层没有
+# 全部再导出（比如 local_player、entity::Position），所以单独依赖。
+azalea-client = { git = "https://github.com/azalea-rs/azalea", branch = "main" }
+azalea-entity = { git = "https://github.com/azalea-rs/azalea", branch = "main" }
+# ping 需要自己开 TCP 和 DNS，所以要 net feature
+azalea-protocol = { git = "https://github.com/azalea-rs/azalea", branch = "main" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "sync", "time", "net"] }
+serde_json = "1"
+anyhow = "1"
+# 正版认证自己走 MSA/XBL/XSTS/Minecraft 链路，需要直接用 HTTP 客户端；
+# uuid 用来构造 AccountTrait 需要的玩家 UUID。feature 与 azalea 内部保持一致，
+# 这样能复用已经编译好的 reqwest，不用再编一份。
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "form"] }
+uuid = "1"
+# 日志：写 stderr，不碰 stdout（stdout 是给前端的 JSON 协议流）。
+# 之前这个工程压根没配 subscriber，azalea 的日志全走 bevy_log 的
+# println 到 stdout，前端当坏行丢掉，bridge.log 里一个字都没有，
+# 连不上时完全没法排查。
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+opt-level = "z"     # 体积优先
+lto = true          # 全程序优化，去掉用不到的协议代码
+codegen-units = 1
+panic = "abort"     # 去掉 unwind 表
+strip = true        # 去掉符号表

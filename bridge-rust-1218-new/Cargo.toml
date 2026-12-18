@@ -1,0 +1,40 @@
+[package]
+name = "mistcraft-bridge"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "mistcraft-bridge"
+path = "src/main.rs"
+
+[dependencies]
+# 1.21.11 对应 azalea 0.15.1（crates.io 上的版本号是 0.15.1+mc1.21.11）。
+# 这份工程和根目录的 bridge-rust（26.3）是同一套代码，只是锁在 1.21.11 协议上。
+# 说明：azalea 默认开的 "log" feature 会让 bevy_log 尝试抢占全局 logger，
+# 和本程序的 tracing subscriber 冲突，失败时把错误行打到 stdout，污染 NDJSON 协议流。
+# 试过 default-features=false 关掉它，但 azalea 0.15.1 在那种 feature 组合下
+# 自身编译不过（azalea-core/bitset.rs 的 E0284），所以只能保留默认。
+# 前端已经能丢弃非 JSON 行，这些日志只是难看，不影响连接。
+azalea = "0.15.1"
+azalea-client = "0.15.1"
+azalea-entity = "0.15.1"
+# ping 用：SRV 解析和 ServerAddr 都在这里
+azalea-protocol = "0.15.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "sync", "time", "net"] }
+serde_json = "1"
+anyhow = "1"
+# 正版认证自己走 MSA/XBL/XSTS/Minecraft 链路，需要直接用 HTTP 客户端；
+# uuid / parking_lot 是构造 Account 结构体用的（0.15.1 的字段是公开的）。
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "form"] }
+uuid = "1"
+parking_lot = "0.12"
+# 调试用：RUST_LOG=azalea=debug 时把连接过程打到 stderr（不影响 stdout 的 JSON 协议流）
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+opt-level = "z"     # 体积优先
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

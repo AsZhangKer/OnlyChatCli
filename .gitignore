@@ -1,0 +1,37 @@
+# Build products and dependency caches
+/build/
+/dist/
+**/target/
+**/node_modules/
+**/__pycache__/
+*.exe
+*.dll
+*.obj
+*.res
+*.pdb
+*.ilk
+*.zip
+*.tmp
+*.out
+/force
+
+# Local configuration, authentication, and logs
+**/config.json
+**/msa-cache/
+**/msa-*.json
+**/azalea-auth.json
+**/.env
+**/.env.*
+*.log
+*.jsonl
+chat-*.txt
+
+# Local-only integration scripts with real server or account defaults
+/tools/test-263.ps1
+/tools/test-matrix.ps1
+/tools/test-rust-ping.ps1
+/tools/soak-chat.ps1
+/tools/refactor-ids.ps1
+/bridge/test-srv.ps1
+/bridge/verify-real.mjs
+**/config.ini
