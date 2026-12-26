@@ -88,12 +88,16 @@ inline std::vector<Control> controlsFor(const App& app) {
                     key("左项",Key::Left),key("右项",Key::Right),key("详情上翻",Key::PageUp),key("详情下翻",Key::PageDown),
                     key("关闭容器",Key::Esc),key("聊天",Key::Tab),key("退出程序",Key::CtrlC)};
         if(app.panel()==Panel::PlayerList) return {key("私聊",Key::Enter),key("关闭列表",Key::Esc),key("上项",Key::Up),key("下项",Key::Down),key("退出程序",Key::CtrlC)};
+        if(app.panel()==Panel::TabList) return {key("关闭 TAB 列表",Key::Esc),key("上滚",Key::Up),key("下滚",Key::Down),key("退出程序",Key::CtrlC)};
+        if(app.panel()==Panel::Scoreboard) return {key("关闭计分板",Key::Esc),key("上滚",Key::Up),key("下滚",Key::Down),key("退出程序",Key::CtrlC)};
+        if(app.panel()==Panel::Bossbar) return {key("关闭 Boss 栏",Key::Esc),key("上滚",Key::Up),key("下滚",Key::Down),key("退出程序",Key::CtrlC)};
         if(app.panel()==Panel::Help) return {key("关闭帮助",Key::Esc),key("退出程序",Key::CtrlC)};
         if(app.inputFocused()) return {key("发送",Key::Enter),key("补全",Key::Tab),key("聊天操作",Key::Esc),key("粘贴",Key::CtrlV),key("历史↑",Key::Up),key("历史↓",Key::Down),key("上一候选 / 侧栏",Key::BackTab),key("光标←",Key::Left),key("光标→",Key::Right),
             key("到行首",Key::Home),key("到行尾",Key::End),key("退格",Key::Backspace),key("删除字符",Key::Delete),
             key("删前一词",Key::CtrlW),key("清空输入",Key::CtrlU),key("向上翻页",Key::PageUp),key("向下翻页",Key::PageDown),
             action("屏幕键盘",MouseAction::Keyboard),key("重绘",Key::CtrlL),key("空输入时退出",Key::CtrlD),key("退出程序",Key::CtrlC)};
-        return {key("输入",Key::Tab),key("帮助",Key::Char,L'h'),key("玩家侧栏",Key::Char,L'k'),key("玩家列表",Key::Char,L'l'),
+        return {key("输入",Key::Enter),key("TAB列表",Key::Tab),key("计分板",Key::Char,L's'),key("Boss栏",Key::Char,L'b'),key("帮助",Key::Char,L'h'),
+            key("玩家侧栏",Key::Char,L'k'),key("玩家列表",Key::Char,L'l'),
             key("挂后台",Key::Char,L'p'),key("账户",Key::Char,L'c'),key("断开",Key::Char,L'q'),key("后台栏",Key::Char,L'f'),
             key("上一行",Key::Up),key("下一行",Key::Down),key("向上翻页",Key::PageUp),key("向下翻页",Key::PageDown),
             key("粘贴",Key::CtrlV),key("删除字符",Key::Delete),action("查询状态",MouseAction::LocalCommand,0),

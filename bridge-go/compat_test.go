@@ -21,6 +21,34 @@ func TestStyledComponents(t *testing.T) {
 	}
 }
 
+func TestComponentTranslationsAndPlaceholders(t *testing.T) {
+	cases := []struct {
+		name string
+		json string
+		want string
+	}{
+		{"vanilla-key", `{"translate":"multiplayer.player.joined","with":[{"text":"Steve","color":"gold"}]}`, "Steve加入了游戏"},
+		{"indexed-arg", `{"translate":"book.pageIndicator","with":["2","5"]}`, "第2页/共5页"},
+		{"death-message", `{"translate":"death.attack.generic.player","with":["A","B"]}`, "A死于B"},
+		{"keybind", `{"keybind":"key.jump"}`, "跳跃"},
+		{"fallback-args", `{"translate":"plugin.unknown","fallback":"%2$s / %[1]s","with":["A","B"]}`, "B / A"},
+		{"plugin-args-only", `{"translate":"plugin.unknown","with":["你好","世界"]}`, "你好 世界"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			plain, _ := formatJSONComponent(tc.json)
+			if plain != tc.want {
+				t.Fatalf("plain = %q, want %q", plain, tc.want)
+			}
+		})
+	}
+	// Newer key absent from the bundled 1.20 language map.
+	plain, _ := formatJSONComponent(`{"translate":"multiplayer.player.joined.renamed","with":["New","Old"]}`)
+	if plain != "New（之前被称为Old）加入了游戏" {
+		t.Fatalf("renamed join = %q", plain)
+	}
+}
+
 func TestRecentWireIDs(t *testing.T) {
 	def, err := LoadProtoDefByVersion("26.3")
 	if err != nil {

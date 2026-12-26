@@ -236,13 +236,13 @@ int main() {
     // 场景三：把服务器挂到后台，看右栏
     std::cout << "\n════════ 场景三：Esc 脱离输入框后按 P 挂后台（110x28）════════\n";
     press(app, mist::Key::Esc);
-    std::cout << "── Esc 脱离焦点后（输入行应提示 Tab 可以回去）──\n";
+    std::cout << "── Esc 脱离焦点后（输入行应提示 Enter 可以回去，Tab 打开 TAB 列表）──\n";
     std::cout << plainize(mist::tui::render(app, W, H));
     typeChar(app, L'k');
     std::cout << "── 按 K：玩家侧栏 ──\n";
     std::cout << plainize(mist::tui::render(app, W, H));
     // Esc 只脱离输入框，不应该把 K 打开的侧栏关掉
-    press(app, mist::Key::Tab);   // 回到输入框
+    press(app, mist::Key::Enter); // 回到输入框
     press(app, mist::Key::Esc);   // 再脱离
     std::cout << "── Esc 后侧栏应保留（只有 K 能关它）──\n";
     std::cout << plainize(mist::tui::render(app, W, H));
@@ -489,5 +489,73 @@ int main() {
     const bool containerOK = containerRender && containerClick && containerDetail && rightAllowed && containerClose;
     std::cout << "container render/mouse left+right/lore/close: "
               << (containerOK ? "PASS" : "FAIL") << std::endl;
-    return settingsOK && copyOK && lockOK && unlockOK && containerOK ? 0 : 1;
+
+    // 完整 TAB / 计分板 / BossBar 叠加面板
+    mist::App hud(bridge);
+    hud.setSize(W, H);
+    hud.startup();
+    hud.configure("example.invalid", "HudTest", "1.20.1");
+    hud.autoConnect();
+    inject(hud, R"({"ev":"state","session":"s1","value":"playing"})");
+    inject(hud, R"({"ev":"players","session":"s1","list":[
+        {"name":"Steve","uuid":"1","ping":12,"gamemode":0,"listed":true,"display":"[VIP] Steve","displayAnsi":"\u001b[38;2;255;170;0m[VIP] \u001b[39mSteve"},
+        {"name":"Hidden","uuid":"2","ping":9,"gamemode":0,"listed":false,"display":"不该显示"},
+        {"name":"Alex","uuid":"3","ping":30,"gamemode":1,"listed":true,"display":"Alex"}
+    ]})");
+    inject(hud, R"({"ev":"tab_header","session":"s1","header":"STAR加入了游戏","headerAnsi":"\u001b[38;2;255;170;0mSTAR\u001b[39m加入了游戏","footer":"欢迎来到测试服","footerAnsi":"\u001b[38;2;85;255;255m欢迎来到测试服\u001b[39m"})");
+    inject(hud, R"({"ev":"scoreboard","session":"s1","present":false,"entries":[]})");
+    press(hud, mist::Key::Esc); // 让输入框失焦，单键快捷键生效
+    const bool initiallyFocused = hud.inputFocused();
+    press(hud, mist::Key::Tab);
+    const auto tabRender = mist::tui::render(hud, W, H);
+    const auto tabText = plainize(tabRender);
+    const bool tabOK = !initiallyFocused && hud.panel() == mist::Panel::TabList &&
+        tabText.find("STAR加入了游戏") != std::string::npos &&
+        tabText.find("欢迎来到测试服") != std::string::npos &&
+        tabText.find("[VIP] Steve") != std::string::npos &&
+        tabText.find("Alex") != std::string::npos &&
+        tabText.find("不该显示") == std::string::npos &&
+        tabRender.find("255;170;0") != std::string::npos;
+
+    typeChar(hud, L's');
+    const auto emptyScore = plainize(mist::tui::render(hud, W, H));
+    const bool scoreEmptyOK = hud.panel() == mist::Panel::Scoreboard &&
+        emptyScore.find("(空)") != std::string::npos;
+    inject(hud, R"({"ev":"scoreboard","session":"s1","present":true,"objective":"side","title":"新标题","titleAnsi":"\u001b[38;2;255;170;0m新标题\u001b[39m","entries":[
+        {"text":"Iron","textAnsi":"Iron","value":25,"valueAnsi":"25","valueText":"25"},
+        {"text":"Gold","textAnsi":"Gold","value":10,"valueAnsi":"10","valueText":"10","hideNumber":true}
+    ]})");
+    const auto scoreRender = mist::tui::render(hud, W, H);
+    const auto scoreText = plainize(scoreRender);
+    const bool scoreOK = scoreText.find("新标题") != std::string::npos &&
+        scoreText.find("Iron") != std::string::npos && scoreText.find("25") != std::string::npos &&
+        scoreText.find("Gold") != std::string::npos;
+
+    typeChar(hud, L'b');
+    const bool bossEmptyOK = hud.panel() == mist::Panel::Bossbar &&
+        plainize(mist::tui::render(hud, W, H)).find("(空)") != std::string::npos;
+    inject(hud, R"({"ev":"bossbars","session":"s1","list":[
+        {"id":"b1","title":"末影龙","titleAnsi":"\u001b[38;2;255;85;85m末影龙\u001b[39m","health":0.75,"color":2,"overlay":1,"flags":0},
+        {"id":"b2","title":"第二条","titleAnsi":"\u001b[38;2;85;85;255m第二条\u001b[39m","health":0.25,"color":1,"overlay":0,"flags":0}
+    ]})");
+    const auto bossRender = mist::tui::render(hud, W, H);
+    const auto bossText = plainize(bossRender);
+    const size_t p1 = bossText.find("末影龙"), p2 = bossText.find("第二条");
+    const bool bossOK = p1 != std::string::npos && p2 != std::string::npos && p1 < p2 &&
+        bossRender.find("48;2;255;85;85m") != std::string::npos &&
+        bossRender.find("48;2;85;85;255m") != std::string::npos &&
+        bossText.find("75%") != std::string::npos && bossText.find("25%") != std::string::npos;
+    const bool hudOK = tabOK && scoreEmptyOK && scoreOK && bossEmptyOK && bossOK;
+    if (!hudOK) {
+        std::cout << "  hud detail: tab=" << tabOK << " scoreEmpty=" << scoreEmptyOK
+                  << " score=" << scoreOK << " bossEmpty=" << bossEmptyOK << " boss=" << bossOK
+                  << " panel=" << static_cast<int>(hud.panel()) << " inputFocused=" << hud.inputFocused()
+                  << std::endl;
+        std::cout << "  tabText=[" << tabText.substr(0, 200) << "]\n";
+        std::cout << "  scoreText=[" << scoreText.substr(0, 200) << "]\n";
+        std::cout << "  bossText=[" << bossText.substr(0, 200) << "]\n";
+    }
+    std::cout << "TAB list, scoreboard (empty/rows), bossbar (stack/color/health): "
+              << (hudOK ? "PASS" : "FAIL") << std::endl;
+    return settingsOK && copyOK && lockOK && unlockOK && containerOK && hudOK ? 0 : 1;
 }

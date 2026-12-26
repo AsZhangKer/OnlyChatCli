@@ -1,7 +1,9 @@
 // 聊天组件（NBT）→ 纯文本 + ANSI 彩色文本。
 //
 // 1.20.3 之后服务端下发的组件是 NBT，不再是 JSON；组件树形如
-//   { text: "...", color: "gold", bold: 1, extra: [ {text:"..."}, ... ] }
+//
+//	{ text: "...", color: "gold", bold: 1, extra: [ {text:"..."}, ... ] }
+//
 // 前面的层级的样式会被子组件继承，所以遍历时要带着「当前样式」往下走。
 package main
 
@@ -10,6 +12,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	zh_cn "github.com/Tnze/go-mc/data/lang/zh-cn"
 )
 
 // chatStyle 记录当前生效的样式（ANSI 前缀 + 是否已开启某个格式位）。
@@ -78,9 +82,16 @@ func walkComponent(v any, st chatStyle, p, a *strings.Builder, depth int) {
 		a.WriteString(t)
 	case map[string]any:
 		walkComponent(nbtCompound(t), st, p, a, depth+1)
-	case int8:
-		// 极少数情况整段就是数字，直接当文本
-		s := fmt.Sprintf("%d", t)
+	case int8, int16, int32, int64, uint8, uint16, uint32, uint64:
+		s := fmt.Sprintf("%v", t)
+		p.WriteString(s)
+		a.WriteString(s)
+	case float32, float64:
+		s := fmt.Sprintf("%v", t)
+		p.WriteString(s)
+		a.WriteString(s)
+	case bool:
+		s := strconv.FormatBool(t)
 		p.WriteString(s)
 		a.WriteString(s)
 	case []any:
@@ -107,16 +118,22 @@ func walkComponent(v any, st chatStyle, p, a *strings.Builder, depth int) {
 		}
 		// 正文
 		body := ""
-		if s, ok := t["text"].(string); ok {
+		if s, ok := t["text"].(string); ok && s != "" {
 			body = s
 		} else if tr, ok := t["translate"].(string); ok {
 			walkTranslation(tr, t, cur, p, a, depth+1)
-		} else if s, ok := t["keybind"].(string); ok {
-			body = s
+		} else if kb, ok := t["keybind"].(string); ok {
+			if tr, ok := translationPattern(kb); ok {
+				body = tr
+			} else {
+				body = kb
+			}
 		} else if n, ok := t["score"].(nbtCompound); ok {
 			if name, ok := n["name"].(string); ok {
 				body = name
 			}
+		} else if s, ok := t["selector"].(string); ok {
+			body = s
 		}
 		if body != "" {
 			p.WriteString(body)
@@ -140,33 +157,59 @@ func nbtBool(v any) bool {
 	return false
 }
 
+// translationPattern resolves a vanilla localization key using the bundled
+// Minecraft zh_cn language map, with overrides for newer keys. The returned
+// pattern still contains %s / %[1]s placeholders.
+func translationPattern(key string) (string, bool) {
+	if s, ok := zh_cn.Map[key]; ok && s != "" {
+		return s, true
+	}
+	switch key {
+	case "chat.type.text":
+		return "<%s> %s", true
+	case "chat.type.announcement":
+		return "[%s] %s", true
+	case "chat.type.emote":
+		return "* %s %s", true
+	case "commands.message.display.incoming":
+		return "%s 悄悄对你说：%s", true
+	case "commands.message.display.outgoing":
+		return "你悄悄对 %s 说：%s", true
+	case "multiplayer.player.joined":
+		return "%s 加入了游戏", true
+	case "multiplayer.player.joined.renamed":
+		return "%s（之前被称为 %s）加入了游戏", true
+	case "multiplayer.player.left":
+		return "%s 离开了游戏", true
+	}
+	return "", false
+}
+
 // Keep component arguments (including styles) rather than flattening them to strings.
 func walkTranslation(key string, comp nbtCompound, st chatStyle, p, a *strings.Builder, depth int) {
 	if depth > 32 {
 		return
 	}
 	args, _ := comp["with"].([]any)
-	pattern, _ := comp["fallback"].(string)
-	switch key {
-	case "chat.type.text":
-		pattern = "<%s> %s"
-	case "chat.type.announcement":
-		pattern = "[%s] %s"
-	case "commands.message.display.incoming":
-		pattern = "%s 悄悄对你说：%s"
-	case "commands.message.display.outgoing":
-		pattern = "你悄悄对 %s 说：%s"
-	case "multiplayer.player.joined":
-		pattern = "%s 加入了游戏"
-	case "multiplayer.player.left":
-		pattern = "%s 离开了游戏"
-	}
-	if pattern == "" {
-		walkComponent(key, st, p, a, depth)
-		for _, arg := range args {
-			walkComponent(" ", st, p, a, depth)
-			walkComponent(arg, st, p, a, depth)
+	pattern, known := translationPattern(key)
+	if !known {
+		if fb, ok := comp["fallback"].(string); ok && fb != "" {
+			pattern, known = fb, true
 		}
+	}
+	if !known {
+		if len(args) > 0 {
+			// Plugin-only key we have no translation for: prefer the visible
+			// arguments over showing the raw localization key.
+			for i, arg := range args {
+				if i > 0 {
+					walkComponent(" ", st, p, a, depth)
+				}
+				walkComponent(arg, st, p, a, depth)
+			}
+			return
+		}
+		walkComponent(key, st, p, a, depth)
 		return
 	}
 	next := 0
@@ -185,21 +228,38 @@ func walkTranslation(key string, comp nbtCompound, st chatStyle, p, a *strings.B
 			pattern = pattern[2:]
 			continue
 		}
-		if strings.HasPrefix(pattern, "%s") {
+		if strings.HasPrefix(pattern, "%s") || strings.HasPrefix(pattern, "%d") || strings.HasPrefix(pattern, "%f") {
 			if next < len(args) {
 				walkComponent(args[next], st, p, a, depth)
 			} else {
-				walkComponent("%s", st, p, a, depth)
+				walkComponent(pattern[:2], st, p, a, depth)
 			}
 			next++
 			pattern = pattern[2:]
 			continue
 		}
+		// Java String.format style: %1$s / %[1]s (also d/f).
+		if strings.HasPrefix(pattern, "%[") {
+			if end := strings.IndexByte(pattern, ']'); end > 2 && end+1 < len(pattern) {
+				n, err := strconv.Atoi(pattern[2:end])
+				verb := pattern[end+1]
+				if err == nil && (verb == 's' || verb == 'd' || verb == 'f') {
+					if n > 0 && n <= len(args) {
+						walkComponent(args[n-1], st, p, a, depth)
+					} else {
+						walkComponent(pattern[:end+2], st, p, a, depth)
+					}
+					pattern = pattern[end+2:]
+					continue
+				}
+			}
+		}
 		j := 1
 		for j < len(pattern) && pattern[j] >= '0' && pattern[j] <= '9' {
 			j++
 		}
-		if j > 1 && strings.HasPrefix(pattern[j:], "$s") {
+		if j > 1 && j+1 < len(pattern) && pattern[j] == '$' &&
+			(pattern[j+1] == 's' || pattern[j+1] == 'd' || pattern[j+1] == 'f') {
 			n, _ := strconv.Atoi(pattern[1:j])
 			if n > 0 && n <= len(args) {
 				walkComponent(args[n-1], st, p, a, depth)

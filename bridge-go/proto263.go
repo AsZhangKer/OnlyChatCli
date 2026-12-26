@@ -156,7 +156,7 @@ type mc263 struct {
 	wmu  sync.Mutex
 	t    *protoTable // 包号表（777 或 774）
 
-	threshold int  // >=0 表示已启用压缩
+	threshold int // >=0 表示已启用压缩
 	enc       cipher.Stream
 	dec       cipher.Stream
 	state     int // 1=login 2=config 3=play
@@ -413,13 +413,10 @@ func decodeDisconnectReason(raw []byte) string {
 	return "服务器关闭了连接（未提供可读原因）"
 }
 
-// jsonComponentToText 从 JSON 组件里抠出可读文本（translate 键做常见翻译）。
+// jsonComponentToText 从 JSON 组件里抠出可读文本（translate 键做完整翻译）。
 func jsonComponentToText(s string) string {
-	var v any
-	if err := json.Unmarshal([]byte(s), &v); err != nil {
-		return s
-	}
-	return jsonComponentWalk(v, 0)
+	plain, _ := formatJSONComponent(s)
+	return plain
 }
 
 func jsonComponentWalk(v any, depth int) string {
@@ -802,14 +799,14 @@ func (c *mc263) runConfig() error {
 func (c *mc263) sendClientInformation() {
 	var p packer
 	p.str("zh_cn")
-	p.b.WriteByte(8)  // view distance
-	p.varint(0)       // chat visibility = full
-	p.boolean(true)   // chat colors
+	p.b.WriteByte(8)    // view distance
+	p.varint(0)         // chat visibility = full
+	p.boolean(true)     // chat colors
 	p.b.WriteByte(0x7F) // model customization（全部显示）
-	p.varint(1)       // main hand = right
-	p.boolean(false)  // text filtering
-	p.boolean(true)   // allows listing
-	p.varint(0)       // particle status = all
+	p.varint(1)         // main hand = right
+	p.boolean(false)    // text filtering
+	p.boolean(true)     // allows listing
+	p.varint(0)         // particle status = all
 	_ = c.writePacket(c.t.cfgSbClientInfo, p.b.Bytes())
 }
 
@@ -979,11 +976,11 @@ func (c *mc263) sendChat(msg string) error {
 	var p packer
 	p.str(msg)
 	p.u64(uint64(time.Now().UnixMilli()))
-	p.u64(0)          // salt
-	p.boolean(false)  // signature: None
-	p.varint(0)       // last_seen offset
+	p.u64(0)                    // salt
+	p.boolean(false)            // signature: None
+	p.varint(0)                 // last_seen offset
 	p.bytesRaw([]byte{0, 0, 0}) // acknowledged bitset（20 位 → 3 字节）
-	p.b.WriteByte(0)  // checksum
+	p.b.WriteByte(0)            // checksum
 	return c.writePacket(c.t.sbChat, p.b.Bytes())
 }
 

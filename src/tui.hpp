@@ -123,6 +123,16 @@ inline std::string mcTextToAnsi(const std::string& in) {
 inline std::string normalizeMcText(const std::string& in) {
     std::string out;
     for (size_t i = 0; i < in.size();) {
+        if (in[i] == '\x1b') {
+            const size_t al = ansi_seq_len(in.data() + i, in.size() - i);
+            if (al > 0) {
+                out.append(in, i, al);
+                i += al;
+                continue;
+            }
+            ++i;
+            continue;
+        }
         size_t consumed = 0;
         const uint32_t cp = utf8_decode(in.data() + i, in.size() - i, consumed);
         if (consumed == 0) break;
@@ -531,19 +541,233 @@ inline std::vector<std::string> buildContainerPanel(const App& app, int width, i
     return lines;
 }
 
+// ── 通用：把带样式的行居中/包窗口 ─────────────────────────────
+inline std::string centerStyledLine(const std::string& line, size_t width) {
+    std::string t = line;
+    if (display_width(t) > width) t = truncate_to_width(t, width, true);
+    const size_t w = display_width(t);
+    if (w >= width) return t + kReset;
+    const size_t left = (width - w) / 2;
+    return std::string(left, ' ') + t + std::string(width - left - w, ' ') + kReset;
+}
+
+inline std::vector<std::string> styledWrapped(const std::string& raw, size_t width) {
+    if (raw.empty()) return {};
+    return wrap_to_width(mcTextToAnsi(raw), std::max<size_t>(1, width));
+}
+
+inline std::vector<std::string> windowLines(const std::vector<std::string>& all,
+                                            int height, int offset) {
+    const int h = std::max(1, height);
+    const int total = static_cast<int>(all.size());
+    const int start = std::clamp(offset, 0, std::max(0, total - h));
+    std::vector<std::string> out;
+    out.reserve(static_cast<size_t>(h));
+    for (int i = 0; i < h && start + i < total; ++i)
+        out.push_back(all[static_cast<size_t>(start + i)]);
+    while (static_cast<int>(out.size()) < h)
+        out.emplace_back();
+    return out;
+}
+
+// ── 完整 TAB 列表（服务端原样：header + 成员显示名 + footer）────
+inline std::vector<std::string> buildTabPanel(const App& app, int width, int height) {
+    const int w = std::max(20, width);
+    const int h = std::max(3, height);
+    std::vector<std::string> out;
+
+    auto header = styledWrapped(app.tabHeaderAnsi(), static_cast<size_t>(std::max(1, w - 2)));
+    auto footer = styledWrapped(app.tabFooterAnsi(), static_cast<size_t>(std::max(1, w - 2)));
+
+    std::vector<const PlayerEntry*> entries;
+    for (const auto& p : app.players()) {
+        if (!p.listed) continue;
+        entries.push_back(&p);
+    }
+
+    // Reserve room for header/footer and one blank separator when possible.
+    int hdrH = std::min<int>(static_cast<int>(header.size()), std::max(0, h / 3));
+    int ftrH = std::min<int>(static_cast<int>(footer.size()), std::max(0, h / 3));
+    if (hdrH + ftrH > h - 1) {
+        if (hdrH > h / 2) hdrH = h / 2;
+        ftrH = std::min(ftrH, std::max(0, h - 1 - hdrH));
+    }
+    const bool hdrGap = hdrH > 0 && h - hdrH - ftrH > 1;
+    const bool ftrGap = ftrH > 0 && h - hdrH - ftrH - (hdrGap ? 1 : 0) > 1;
+    const int fixed = hdrH + ftrH + (hdrGap ? 1 : 0) + (ftrGap ? 1 : 0);
+    const int rows = std::max(1, h - fixed);
+
+    for (int i = 0; i < hdrH; ++i)
+        out.push_back(centerStyledLine(header[static_cast<size_t>(i)], static_cast<size_t>(w)));
+    if (hdrGap) out.push_back(std::string(static_cast<size_t>(w), ' '));
+    if (entries.empty()) {
+        out.push_back(centerStyledLine(std::string(kDim) + "(空)" + kReset, static_cast<size_t>(w)));
+    } else {
+        const int total = static_cast<int>(entries.size());
+        int cols = std::min(4, std::max(1, (total + rows - 1) / rows));
+        // when scrolling is needed (more than 4*rows players) keep 4 columns
+        if (total > rows * 4) cols = 4;
+        const int colRows = std::max(1, (total + cols - 1) / cols);
+
+        // build styled cell texts once
+        std::vector<std::string> cells;
+        cells.reserve(entries.size());
+        size_t maxNatural = 4;
+        for (const PlayerEntry* p : entries) {
+            std::string base = !p->displayAnsi.empty() ? p->displayAnsi
+                                                      : (!p->display.empty() ? p->display : p->name);
+            std::string txt = mcTextToAnsi(base);
+            if (p->ping >= 0) {
+                txt += std::string(kDim) + " " + std::to_string(p->ping) + "ms" + kReset;
+            }
+            maxNatural = std::max(maxNatural, display_width(txt));
+            cells.push_back(std::move(txt));
+        }
+        const int gap = cols > 1 ? 2 : 0;
+        const int maxCell = std::max(4, (w - gap * (cols - 1)) / cols);
+        const int cellW = std::min<int>(maxCell, std::max<int>(6, static_cast<int>(maxNatural)));
+        const int gridW = cols * cellW + gap * (cols - 1);
+        const int leftPad = std::max(0, (w - gridW) / 2);
+        const int maxScroll = std::max(0, colRows - rows);
+        const int rowOff = std::clamp(app.panelSel(), 0, maxScroll);
+        for (int r = 0; r < rows; ++r) {
+            const int rr = rowOff + r;
+            if (rr >= colRows) break;
+            std::string line(static_cast<size_t>(leftPad), ' ');
+            for (int c = 0; c < cols; ++c) {
+                const int idx = c * colRows + rr;
+                std::string cell;
+                if (idx < total)
+                    cell = truncate_to_width(cells[static_cast<size_t>(idx)], static_cast<size_t>(cellW), true);
+                line += fitTo(cell, static_cast<size_t>(cellW));
+                if (c + 1 < cols) line += std::string(static_cast<size_t>(gap), ' ');
+            }
+            out.push_back(fitTo(line, static_cast<size_t>(w)) + kReset);
+        }
+    }
+    if (!entries.empty()) {
+        const int footerNeed = ftrH + (ftrGap ? 1 : 0);
+        while (static_cast<int>(out.size()) + footerNeed < h)
+            out.emplace_back(std::string(static_cast<size_t>(w), ' '));
+    }
+    if (ftrGap) out.push_back(std::string(static_cast<size_t>(w), ' '));
+    for (int i = 0; i < ftrH; ++i)
+        out.push_back(centerStyledLine(footer[static_cast<size_t>(i)], static_cast<size_t>(w)));
+
+    // height is enforced by the caller; pad/truncate here so panels look even
+    // when scrolled entries don't fill the screen.
+    if (static_cast<int>(out.size()) > h) out.resize(static_cast<size_t>(h));
+    while (static_cast<int>(out.size()) < h)
+        out.emplace_back(std::string(static_cast<size_t>(w), ' '));
+    return out;
+}
+
+// ── 计分板面板（默认收起，S 打开；无计分板显示 (空)）──────────
+inline std::vector<std::string> buildScoreboardPanel(const App& app, int width, int height) {
+    const int w = std::max(20, width);
+    const int h = std::max(3, height);
+    const auto& sb = app.scoreboard();
+    std::vector<std::string> all;
+    if (!sb.present || (sb.titleAnsi.empty() && sb.title.empty() && sb.entries.empty())) {
+        all.push_back(centerStyledLine(std::string(kDim) + "(空)" + kReset, static_cast<size_t>(w)));
+    } else {
+        const auto titleLines = styledWrapped(sb.titleAnsi.empty() ? sb.title : sb.titleAnsi,
+                                              static_cast<size_t>(std::max(1, w - 4)));
+        for (const auto& t : titleLines)
+            all.push_back(centerStyledLine(t, static_cast<size_t>(w)));
+        const size_t inner = static_cast<size_t>(std::max(8, w - 4));
+        for (const auto& row : sb.entries) {
+            std::string left = mcTextToAnsi(row.textAnsi.empty() ? row.text : row.textAnsi);
+            std::string right = row.hideNumber ? std::string()
+                                               : mcTextToAnsi(row.valueAnsi.empty() ? row.valueText : row.valueAnsi);
+            const size_t rw = display_width(right);
+            const size_t lw = display_width(left);
+            if (lw + rw + 1 > inner && lw > 0) {
+                const size_t keep = inner > rw + 1 ? inner - rw - 1 : 1;
+                left = truncate_to_width(left, keep, true);
+            }
+            const size_t used = display_width(left) + rw;
+            std::string line = " " + left;
+            if (used < inner) line += std::string(inner - used, ' ');
+            line += right + " ";
+            all.push_back(centerStyledLine(line, static_cast<size_t>(w)));
+        }
+    }
+    return windowLines(all, h, app.panelSel());
+}
+
+// ── BossBar 面板（默认隐藏，B 打开；多条上下堆叠）─────────────
+inline std::vector<std::string> buildBossbarPanel(const App& app, int width, int height) {
+    const int w = std::max(20, width);
+    const int h = std::max(3, height);
+    const auto& bars = app.bossbars();
+    std::vector<std::string> all;
+    if (bars.empty()) {
+        all.push_back(centerStyledLine(std::string(kDim) + "(空)" + kReset, static_cast<size_t>(w)));
+    } else {
+        static constexpr int palette[7][3] = {
+            {255, 85, 255}, {85, 85, 255}, {255, 85, 85}, {85, 255, 85},
+            {255, 255, 85}, {170, 0, 170}, {255, 255, 255}};
+        for (size_t bi = 0; bi < bars.size(); ++bi) {
+            const BossBarEntry& bar = bars[bi];
+            const auto titleLines = styledWrapped(bar.titleAnsi.empty() ? bar.title : bar.titleAnsi,
+                                                  static_cast<size_t>(std::max(1, w - 2)));
+            for (const auto& t : titleLines)
+                all.push_back(centerStyledLine(t, static_cast<size_t>(w)));
+            const double pct = std::clamp(bar.health, 0.0, 1.0);
+            const bool showPct = w >= 24;
+            const int labelW = showPct ? 5 : 0;
+            const int barW = std::max(8, w - 8);
+            const int filled = std::clamp(static_cast<int>(pct * barW + 0.5), 0, barW);
+            const int ci = std::clamp(bar.color, 0, 6);
+            const int r = palette[ci][0], g = palette[ci][1], b = palette[ci][2];
+            std::string line = std::string(static_cast<size_t>(std::max(0, (w - barW - labelW) / 2)), ' ');
+            const int segs = bar.overlay == 1 ? 6 : bar.overlay == 2 ? 10 : bar.overlay == 3 ? 12
+                           : bar.overlay == 4 ? 20 : 0;
+            for (int col = 0; col < barW; ++col) {
+                bool notch = false;
+                if (segs > 1) {
+                    for (int k = 1; k < segs; ++k) {
+                        if (col == (k * barW) / segs) { notch = true; break; }
+                    }
+                }
+                if (notch) {
+                    line += "\x1b[48;5;235m ";
+                } else if (col < filled) {
+                    line += "\x1b[48;2;" + std::to_string(r) + ";" + std::to_string(g) + ";" +
+                            std::to_string(b) + "m ";
+                } else {
+                    line += "\x1b[48;5;236m ";
+                }
+            }
+            line += kReset;
+            if (showPct) {
+                char buf[24];
+                std::snprintf(buf, sizeof(buf), " %3d%%", static_cast<int>(pct * 100.0 + 0.5));
+                line += std::string(kDim) + buf + kReset;
+            }
+            all.push_back(fitTo(line, static_cast<size_t>(w)));
+            if (bi + 1 < bars.size()) all.emplace_back();
+        }
+    }
+    return windowLines(all, h, app.panelSel());
+}
+
 // ── 帮助面板 ─────────────────────────────────────────────────
 inline std::vector<std::string> buildHelpPanel(int width, int height) {
     std::vector<std::string> lines;
     const std::vector<std::pair<std::string, std::string>> items = {
         {"Esc", "脱离聊天框焦点，之后单键快捷键才生效"},
-        {"Tab", "焦点在聊天框时补全；不在时回到聊天框"},
-        {"Enter", "发送；补全面板打开时先采用选中项"},
-        {"↑ / ↓", "补全面板里切换候选（同时填入）；否则翻历史 / 滚动"},
+        {"Tab", "聚焦时补全；失焦时打开/关闭完整 TAB 列表"},
+        {"Enter", "发送；失焦时回到聊天输入框"},
+        {"↑ / ↓", "补全面板里切换候选（同时填入）；否则翻历史 / 面板滚动"},
         {"Tab（补全中）", "把下一项直接填进输入框，可连续按"},
         {"空格", "普通字符，不会触发补全"},
         {"Ctrl+V", "粘贴剪贴板（输入行上右键也可以粘贴）"},
         {"← / → / Home / End", "移动输入光标"},
         {"Ctrl+U / Ctrl+W", "清空输入 / 删除前一个词"},
+        {"S", "打开或关闭计分板（失焦时，无计分板显示 (空)）"},
+        {"B", "打开或关闭 BossBar 叠层（失焦时）"},
         {"K", "玩家侧栏（焦点不在输入框时）"},
         {"L", "完整玩家列表（焦点不在输入框时）"},
         {"H", "打开或关闭本帮助（焦点不在输入框时）"},
@@ -681,7 +905,7 @@ inline std::string buildInputLine(const App& app, int width, size_t* inputStart 
     line += after;
     if (!focused) {
         // 失焦时明确告诉用户为什么打字没反应
-        const std::string hint = "  [Tab 回到输入框]";
+        const std::string hint = "  [Enter 回到输入框]";
         const size_t used = display_width(line);
         const size_t hw = display_width(hint);
         if (used + hw < static_cast<size_t>(width)) {
@@ -1087,6 +1311,12 @@ inline std::vector<std::string> renderChat(const App& app, int width, int height
     std::vector<std::string> modalLines;
     if (app.panel() == Panel::PlayerList) {
         modalLines = buildModalPanel(app, chatW, contentH,hits);
+    } else if (app.panel() == Panel::TabList) {
+        modalLines = buildTabPanel(app, chatW, contentH);
+    } else if (app.panel() == Panel::Scoreboard) {
+        modalLines = buildScoreboardPanel(app, chatW, contentH);
+    } else if (app.panel() == Panel::Bossbar) {
+        modalLines = buildBossbarPanel(app, chatW, contentH);
     }
     std::vector<std::string> containerLines;
     if (app.panel() == Panel::Container && app.container().open) {

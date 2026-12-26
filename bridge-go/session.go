@@ -658,8 +658,15 @@ func doPing(cmd map[string]any) {
 	}
 	var data any
 	_ = json.Unmarshal(resp, &data)
+	motdPlain, motdAnsi := "", ""
+	if m, ok := data.(map[string]any); ok {
+		if desc, ok := m["description"]; ok {
+			motdPlain, motdAnsi = compText(desc, nil)
+		}
+	}
 	emit(map[string]any{
 		"ev": "pong", "ok": true, "data": data, "key": key,
+		"motd": motdPlain, "motdAnsi": motdAnsi,
 		"latency": int(time.Since(start).Milliseconds()),
 	})
 	logf("debug", "ping", "%s:%d ok delay=%v", host, port, delay)

@@ -58,7 +58,10 @@ enum class Panel {
     None,
     Help,
     PlayerList,
-    Container
+    Container,
+    TabList,
+    Scoreboard,
+    Bossbar
 };
 
 // ── 焦点所在栏 ───────────────────────────────────────────────
@@ -117,6 +120,39 @@ struct PlayerEntry {
     int ping = -1;
     int gamemode = -1;
     bool self = false;
+    bool listed = true;          // 是否在完整 TAB 列表中显示
+    int listOrder = 0;           // 1.21.5+ update_list_order
+    std::string display;         // 服务端自定义显示名（纯文本）
+    std::string displayAnsi;     // 服务端自定义显示名（ANSI 样式）
+};
+
+// ── 计分板侧边栏 ─────────────────────────────────────────────
+struct ScoreRow {
+    std::string text;        // 纯文本（复制/调试）
+    std::string textAnsi;    // 服务端组件/§ 格式
+    std::string valueText;
+    std::string valueAnsi;
+    int value = 0;
+    bool hideNumber = false;
+};
+
+struct ScoreboardState {
+    bool present = false;
+    std::string objective;
+    std::string title;
+    std::string titleAnsi;
+    std::vector<ScoreRow> entries;
+};
+
+// ── BossBar ─────────────────────────────────────────────────
+struct BossBarEntry {
+    std::string id;
+    std::string title;
+    std::string titleAnsi;
+    double health = 1.0;     // 协议里是 0..1 的比例（最大 1，剩余 health）
+    int color = 0;           // 0 粉 / 1 蓝 / 2 红 / 3 绿 / 4 黄 / 5 紫 / 6 白
+    int overlay = 0;         // 0 平滑 / 1 notched_6 / 2 notched_10 / 3 notched_12 / 4 notched_20
+    int flags = 0;
 };
 
 // ── 服务端容器（箱子菜单、熔炉等）────────────────────────────
@@ -190,6 +226,12 @@ struct ServerSession {
     std::deque<ChatLine> chat;
     std::vector<PlayerEntry> players;
     ContainerState container;
+    std::string tabHeader;
+    std::string tabHeaderAnsi;
+    std::string tabFooter;
+    std::string tabFooterAnsi;
+    ScoreboardState scoreboard;
+    std::vector<BossBarEntry> bossbars;
     int health = 20;
     int food = 20;
     int latency = -1;
@@ -303,6 +345,10 @@ public:
     const std::deque<ChatLine>& chat() const;
     const std::vector<PlayerEntry>& players() const;
     const ContainerState& container() const;
+    const std::string& tabHeaderAnsi() const;
+    const std::string& tabFooterAnsi() const;
+    const ScoreboardState& scoreboard() const;
+    const std::vector<BossBarEntry>& bossbars() const;
     const std::string& input() const;
     size_t cursor() const;
     int scrollOffset() const;
@@ -434,6 +480,7 @@ private:
     void addSystem(ServerSession& s, const std::string& text);
     void addError(ServerSession& s, const std::string& text);
     void clearContainer(ServerSession& s);
+    void clearHud(ServerSession& s);
     void containerClick(int slot, int button);
     void containerMoveSelection(int dx, int dy);
     void containerClose();

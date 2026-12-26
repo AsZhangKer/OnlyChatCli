@@ -762,6 +762,25 @@ void App::clearContainer(ServerSession& s) {
     dirty_ = true;
 }
 
+void App::clearHud(ServerSession& s) {
+    const bool changed = !s.tabHeader.empty() || !s.tabHeaderAnsi.empty() ||
+                         !s.tabFooter.empty() || !s.tabFooterAnsi.empty() ||
+                         s.scoreboard.present || !s.scoreboard.entries.empty() ||
+                         !s.scoreboard.title.empty() || !s.scoreboard.titleAnsi.empty() ||
+                         !s.bossbars.empty();
+    s.tabHeader.clear();
+    s.tabHeaderAnsi.clear();
+    s.tabFooter.clear();
+    s.tabFooterAnsi.clear();
+    s.scoreboard = ScoreboardState{};
+    s.bossbars.clear();
+    if (&s == fgPtr() && (panel_ == Panel::TabList || panel_ == Panel::Scoreboard ||
+                          panel_ == Panel::Bossbar)) {
+        panel_ = Panel::None;
+    }
+    if (changed) dirty_ = true;
+}
+
 void App::containerClick(int slot, int button) {
     ServerSession* s = fgPtr();
     if (!s || !s->container.open) return;
@@ -1430,7 +1449,12 @@ void App::onBackendEventImpl(const std::string& line) {
                 st.online = d["players"].value("online", 0);
                 st.maxPlayers = d["players"].value("max", 0);
             }
-            st.motd = flattenMotd(d);
+            if (j.contains("motdAnsi") && j["motdAnsi"].is_string() &&
+                !j["motdAnsi"].get<std::string>().empty()) {
+                st.motd = j["motdAnsi"].get<std::string>();
+            } else {
+                st.motd = flattenMotd(d);
+            }
         }
         st.latency = j.value("latency", -1);
         status_[key] = st;
@@ -1447,6 +1471,7 @@ void App::onBackendEventImpl(const std::string& line) {
             s->conn = ConnState::Connecting;
             s->statusText = "正在连接…";
             clearContainer(*s);
+            clearHud(*s);
         } else if (v == "login") {
             s->conn = ConnState::Login;
             s->statusText = "已登录，等待进入世界…";
@@ -1466,6 +1491,7 @@ void App::onBackendEventImpl(const std::string& line) {
             s->latency = -1;
             s->players.clear();
             clearContainer(*s);
+            clearHud(*s);
             if (wasConnected) {
                 if (s->conn == ConnState::Playing || s->conn == ConnState::Login ||
                     s->conn == ConnState::Connecting) {
@@ -1523,6 +1549,63 @@ void App::onBackendEventImpl(const std::string& line) {
         return;
     }
 
+    if (ev == "tab_header") {
+        s->tabHeader = j.value("header", std::string(""));
+        s->tabHeaderAnsi = j.value("headerAnsi", s->tabHeader);
+        s->tabFooter = j.value("footer", std::string(""));
+        s->tabFooterAnsi = j.value("footerAnsi", s->tabFooter);
+        dirty_ = true;
+        return;
+    }
+
+    if (ev == "scoreboard") {
+        ScoreboardState st;
+        st.present = j.value("present", false);
+        st.objective = j.value("objective", std::string(""));
+        st.title = j.value("title", std::string(""));
+        st.titleAnsi = j.value("titleAnsi", st.title);
+        if (j.contains("entries") && j["entries"].is_array()) {
+            st.entries.reserve(std::min<size_t>(j["entries"].size(), 128));
+            for (const auto& e : j["entries"]) {
+                if (st.entries.size() >= 128) break;
+                if (!e.is_object()) continue;
+                ScoreRow r;
+                r.text = e.value("text", std::string(""));
+                r.textAnsi = e.value("textAnsi", r.text);
+                r.value = e.value("value", 0);
+                r.valueText = e.value("valueText", std::string(""));
+                if (r.valueText.empty()) r.valueText = std::to_string(r.value);
+                r.valueAnsi = e.value("valueAnsi", r.valueText);
+                r.hideNumber = e.value("hideNumber", false);
+                st.entries.push_back(std::move(r));
+            }
+        }
+        s->scoreboard = std::move(st);
+        dirty_ = true;
+        return;
+    }
+
+    if (ev == "bossbars") {
+        s->bossbars.clear();
+        if (j.contains("list") && j["list"].is_array()) {
+            for (const auto& b : j["list"]) {
+                if (!b.is_object()) continue;
+                BossBarEntry e;
+                e.id = b.value("id", std::string(""));
+                e.title = b.value("title", std::string(""));
+                e.titleAnsi = b.value("titleAnsi", e.title);
+                if (b.contains("health") && b["health"].is_number())
+                    e.health = b["health"].get<double>();
+                if (b.contains("color") && b["color"].is_number()) e.color = b["color"].get<int>();
+                if (b.contains("overlay") && b["overlay"].is_number()) e.overlay = b["overlay"].get<int>();
+                if (b.contains("flags") && b["flags"].is_number()) e.flags = b["flags"].get<int>();
+                s->bossbars.push_back(std::move(e));
+            }
+        }
+        dirty_ = true;
+        return;
+    }
+
     if (ev == "players") {
         s->players.clear();
         if (j.contains("list") && j["list"].is_array()) {
@@ -1530,6 +1613,17 @@ void App::onBackendEventImpl(const std::string& line) {
                 PlayerEntry e;
                 e.name = p.value("name", std::string(""));
                 e.uuid = p.value("uuid", std::string(""));
+                if (p.contains("display") && p["display"].is_string())
+                    e.display = p["display"].get<std::string>();
+                if (p.contains("displayAnsi") && p["displayAnsi"].is_string())
+                    e.displayAnsi = p["displayAnsi"].get<std::string>();
+                if (e.displayAnsi.empty()) e.displayAnsi = e.display;
+                if (p.contains("listed")) {
+                    if (p["listed"].is_boolean()) e.listed = p["listed"].get<bool>();
+                    else if (p["listed"].is_number()) e.listed = p["listed"].get<double>() != 0;
+                }
+                if (p.contains("order") && p["order"].is_number()) e.listOrder = p["order"].get<int>();
+                else if (p.contains("listOrder") && p["listOrder"].is_number()) e.listOrder = p["listOrder"].get<int>();
                 if (p.contains("ping") && p["ping"].is_number()) e.ping = p["ping"].get<int>();
                 // gamemode：Go 后端发 int，Rust 后端发 "survival"/"creative" 这种字符串。
                 // 之前直接 value("gamemode", -1) 按 int 取，碰上字符串会抛类型异常，
@@ -1640,6 +1734,7 @@ void App::onBackendEventImpl(const std::string& line) {
         }
         s->players.clear();
         clearContainer(*s);
+        clearHud(*s);
         dirty_ = true;
         return;
     }
@@ -1685,6 +1780,7 @@ void App::onBackendEventImpl(const std::string& line) {
         s->statusText = "已被踢出";
         s->wantConnected = false;
         clearContainer(*s);
+        clearHud(*s);
         dirty_ = true;
         return;
     }
@@ -2710,8 +2806,31 @@ void App::onKeyChat(const InputEvent& ev) {
         }
     }
 
+    // 失焦时 Tab 打开/关闭完整 TAB 列表（输入框聚焦时的 Tab 仍是补全）。
+    if (ev.key == Key::Tab) {
+        showPlayers_ = false;
+        panel_ = (panel_ == Panel::TabList) ? Panel::None : Panel::TabList;
+        panelSel_ = 0;
+        dirty_ = true;
+        return;
+    }
+
+    // 新叠加面板：支持上下键滚动，Esc 关闭。
+    if (panel_ == Panel::TabList || panel_ == Panel::Scoreboard || panel_ == Panel::Bossbar) {
+        const int page = std::max(1, height_ - 6);
+        switch (ev.key) {
+            case Key::Up: panelSel_ = std::max(0, panelSel_ - 1); dirty_ = true; return;
+            case Key::Down: panelSel_ += 1; dirty_ = true; return;
+            case Key::PageUp: panelSel_ = std::max(0, panelSel_ - page); dirty_ = true; return;
+            case Key::PageDown: panelSel_ += page; dirty_ = true; return;
+            case Key::Esc: panel_ = Panel::None; panelSel_ = 0; dirty_ = true; return;
+            default: break;
+        }
+    }
+
     // 焦点不在输入框：单键快捷键生效
-    if (panel_ != Panel::None) {
+    if (panel_ != Panel::None && panel_ != Panel::TabList &&
+        panel_ != Panel::Scoreboard && panel_ != Panel::Bossbar) {
         switch (ev.key) {
             case Key::Up: movePanelSelImpl(-1); return;
             case Key::Down: movePanelSelImpl(1); return;
@@ -2722,7 +2841,6 @@ void App::onKeyChat(const InputEvent& ev) {
     }
 
     switch (ev.key) {
-        case Key::Tab:
         case Key::Enter:
             s.inputFocused = true;
             dirty_ = true;
@@ -2770,6 +2888,20 @@ void App::onKeyChat(const InputEvent& ev) {
                 // 完整玩家列表（整块面板）
                 showPlayers_ = false;
                 panel_ = (panel_ == Panel::PlayerList) ? Panel::None : Panel::PlayerList;
+                panelSel_ = 0;
+                dirty_ = true;
+                return;
+            }
+            if (c == L's') {
+                showPlayers_ = false;
+                panel_ = (panel_ == Panel::Scoreboard) ? Panel::None : Panel::Scoreboard;
+                panelSel_ = 0;
+                dirty_ = true;
+                return;
+            }
+            if (c == L'b') {
+                showPlayers_ = false;
+                panel_ = (panel_ == Panel::Bossbar) ? Panel::None : Panel::Bossbar;
                 panelSel_ = 0;
                 dirty_ = true;
                 return;
@@ -3307,6 +3439,30 @@ const ContainerState& App::container() const {
     static const ContainerState empty;
     const ServerSession* s = fgPtr();
     return s ? s->container : empty;
+}
+
+const std::string& App::tabHeaderAnsi() const {
+    static const std::string empty;
+    const ServerSession* s = fgPtr();
+    return s ? s->tabHeaderAnsi : empty;
+}
+
+const std::string& App::tabFooterAnsi() const {
+    static const std::string empty;
+    const ServerSession* s = fgPtr();
+    return s ? s->tabFooterAnsi : empty;
+}
+
+const ScoreboardState& App::scoreboard() const {
+    static const ScoreboardState empty;
+    const ServerSession* s = fgPtr();
+    return s ? s->scoreboard : empty;
+}
+
+const std::vector<BossBarEntry>& App::bossbars() const {
+    static const std::vector<BossBarEntry> empty;
+    const ServerSession* s = fgPtr();
+    return s ? s->bossbars : empty;
 }
 
 const std::string& App::input() const {

@@ -29,9 +29,13 @@ import (
 )
 
 type genPlayer struct {
-	Name     string
-	Latency  int32
-	GameMode int32
+	Name         string
+	Latency      int32
+	GameMode     int32
+	DisplayPlain string
+	DisplayAnsi  string
+	Listed       bool
+	ListOrder    int32
 }
 
 type genOptions struct {
@@ -78,14 +82,23 @@ type genClient struct {
 	secureChatRequired  atomic.Bool
 	angles              [2]float64
 
-	uuid       string
-	username   string
-	pMu        sync.Mutex
-	players    map[string]*genPlayer
-	playerSeq  []string
-	tabCount   int32
-	nextTabID  atomic.Int32
-	inGameFlag atomic.Bool
+	uuid             string
+	username         string
+	pMu              sync.Mutex
+	players          map[string]*genPlayer
+	playerSeq        []string
+	tabHeaderPlain   string
+	tabHeaderAnsi    string
+	tabFooterPlain   string
+	tabFooterAnsi    string
+	scoreObjectives  map[string]*scoreObjectiveState
+	sidebarObjective string
+	bossbars         []*bossBarState
+	teams            map[string]*teamState
+	teamByPlayer     map[string]string
+	tabCount         int32
+	nextTabID        atomic.Int32
+	inGameFlag       atomic.Bool
 
 	cMu       sync.Mutex
 	container *containerState
@@ -333,6 +346,7 @@ func (g *genClient) beginTransfer(t transferTarget) {
 	g.playerSeq = nil
 	g.pMu.Unlock()
 	g.emit(map[string]any{"ev": "players", "list": []any{}})
+	g.resetHud()
 	g.clearContainer(true)
 	g.logf("info", "server transfer -> %s:%d", t.host, t.port)
 	g.emit(map[string]any{"ev": "transfer", "host": t.host, "port": t.port})
@@ -887,10 +901,41 @@ func (g *genClient) play() error {
 			}
 		case "playerlist_header":
 			if p, e := g.decode("play", "toClient", name, payload); e == nil {
-				if t, ok := parseTps(compString(p["header"]) + " " + compString(p["footer"])); ok {
+				g.handleTabHeader(p)
+				if t, ok := parseTps(g.tabHeaderPlain + " " + g.tabFooterPlain); ok {
 					g.stats.tps = t
 					g.emitStats()
 				}
+			}
+		case "boss_bar":
+			p, err := g.decode("play", "toClient", name, payload)
+			if err == nil {
+				g.handleBossBar(p)
+			}
+		case "scoreboard_display_objective":
+			p, err := g.decode("play", "toClient", name, payload)
+			if err == nil {
+				g.handleScoreboardDisplay(p)
+			}
+		case "scoreboard_objective":
+			p, err := g.decode("play", "toClient", name, payload)
+			if err == nil {
+				g.handleScoreboardObjective(p)
+			}
+		case "scoreboard_score":
+			p, err := g.decode("play", "toClient", name, payload)
+			if err == nil {
+				g.handleScoreboardScore(p)
+			}
+		case "reset_score":
+			p, err := g.decode("play", "toClient", name, payload)
+			if err == nil {
+				g.handleResetScore(p)
+			}
+		case "teams":
+			p, err := g.decode("play", "toClient", name, payload)
+			if err == nil {
+				g.handleTeams(p)
 			}
 		case "custom_payload":
 			if p, e := g.decode("play", "toClient", name, payload); e == nil && strOf(p["channel"]) == "minecraft:brand" {
@@ -1272,10 +1317,42 @@ func (g *genClient) ensurePlayer(uuid string) *genPlayer {
 	if p, ok := g.players[uuid]; ok {
 		return p
 	}
-	p := &genPlayer{}
+	p := &genPlayer{Listed: true}
 	g.players[uuid] = p
 	g.playerSeq = append(g.playerSeq, uuid)
 	return p
+}
+
+func boolValue(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case int8:
+		return x != 0
+	case int16:
+		return x != 0
+	case int32:
+		return x != 0
+	case int64:
+		return x != 0
+	case uint8:
+		return x != 0
+	case uint16:
+		return x != 0
+	case uint32:
+		return x != 0
+	case uint64:
+		return x != 0
+	}
+	return toInt64(v) != 0
+}
+
+func (g *genClient) setPlayerDisplay(pl *genPlayer, v any) {
+	if v == nil {
+		pl.DisplayPlain, pl.DisplayAnsi = "", ""
+		return
+	}
+	pl.DisplayPlain, pl.DisplayAnsi = compText(v, g.def)
 }
 
 // Both removal formats delete profiles first, then prune the order in one
@@ -1302,11 +1379,15 @@ func (g *genClient) handlePlayerInfo(p map[string]any) {
 			switch act {
 			case "add_player":
 				pl := g.ensurePlayer(u)
+				pl.Listed = true
 				if n, ok := m["name"].(string); ok {
 					pl.Name = n
 				}
 				pl.GameMode = int32(toInt64(m["gamemode"]))
 				pl.Latency = int32(toInt64(m["ping"]))
+				if raw, ok := m["displayName"]; ok {
+					g.setPlayerDisplay(pl, raw)
+				}
 			case "update_game_mode":
 				if pl, ok := g.players[u]; ok {
 					pl.GameMode = int32(toInt64(m["gamemode"]))
@@ -1316,7 +1397,9 @@ func (g *genClient) handlePlayerInfo(p map[string]any) {
 					pl.Latency = int32(toInt64(m["ping"]))
 				}
 			case "update_display_name":
-				// 忽略
+				if pl, ok := g.players[u]; ok {
+					g.setPlayerDisplay(pl, m["displayName"])
+				}
 			case "remove_player":
 				delete(g.players, u)
 			}
@@ -1328,6 +1411,9 @@ func (g *genClient) handlePlayerInfo(p map[string]any) {
 		add, _ := act["add_player"].(bool)
 		updGM, _ := act["update_game_mode"].(bool)
 		updPing, _ := act["update_latency"].(bool)
+		updListed, _ := act["update_listed"].(bool)
+		updDisplay, _ := act["update_display_name"].(bool)
+		updOrder, _ := act["update_list_order"].(bool)
 		for _, it := range data {
 			m, ok := it.(map[string]any)
 			if !ok {
@@ -1353,6 +1439,15 @@ func (g *genClient) handlePlayerInfo(p map[string]any) {
 			}
 			if updPing {
 				pl.Latency = int32(toInt64(m["latency"]))
+			}
+			if updListed {
+				pl.Listed = boolValue(m["listed"])
+			}
+			if updDisplay {
+				g.setPlayerDisplay(pl, m["displayName"])
+			}
+			if updOrder {
+				pl.ListOrder = int32(toInt64(m["listPriority"]))
 			}
 		}
 	}
@@ -1380,13 +1475,21 @@ func (g *genClient) emitPlayersLocked() {
 		if !ok || pl.Name == "" {
 			continue
 		}
-		list = append(list, map[string]any{
+		entry := map[string]any{
 			"name":     pl.Name,
 			"uuid":     u,
 			"ping":     pl.Latency,
 			"gamemode": pl.GameMode,
 			"self":     pl.Name == g.username,
-		})
+			"listed":   pl.Listed,
+			"order":    pl.ListOrder,
+		}
+		displayPlain, displayAnsi := g.displayForPlayer(pl)
+		if displayPlain != "" || displayAnsi != "" {
+			entry["display"] = displayPlain
+			entry["displayAnsi"] = displayAnsi
+		}
+		list = append(list, entry)
 	}
 	g.emit(map[string]any{"ev": "players", "list": list})
 }
