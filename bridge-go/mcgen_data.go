@@ -121,6 +121,7 @@ func LoadProtoDef(v mcVersionDef) (*ProtoDef, error) {
 	if err != nil {
 		return nil, err
 	}
+	pd.Data = v.Data
 	protoDefMu.Lock()
 	protoDefCache[v.Version] = pd
 	protoDefMu.Unlock()

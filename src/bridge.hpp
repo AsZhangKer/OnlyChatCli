@@ -198,6 +198,12 @@ public:
             cmdline = L"\"" + launcher + L"\" \"" + workDir + L"\\" + scriptName + L"\"";
             backendKind_ = Backend::Node;
         }
+        // Go 后端额外监视父进程句柄：即使外部环境不允许加入 Job（或 Job
+        // 创建失败），主程序被强杀后 Go 后端也会自行退出，不留后台残留。
+        if (backendKind_ == Backend::Go) {
+            cmdline = L"\"" + launcher + L"\" --parent-pid " +
+                      std::to_wstring(GetCurrentProcessId());
+        }
         std::wstring cwd = workDir;
 
         // 显式列出要继承的句柄。仅靠 bInheritHandles=TRUE 在部分环境下
@@ -229,8 +235,26 @@ public:
         siex.StartupInfo.wShowWindow = SW_HIDE;
         siex.lpAttributeList = attrOk ? attrs : nullptr;
 
+        // 把后端加入 Job Object：父进程无论正常退出、崩溃还是被直接关闭，
+        // Windows 都会自动杀掉后端及其子进程，避免残留 mistcraft-bridge.exe。
+        if (!job_) {
+            job_ = CreateJobObjectW(nullptr, nullptr);
+            if (job_) {
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                if (!SetInformationJobObject(job_, JobObjectExtendedLimitInformation,
+                                             &limits, sizeof(limits))) {
+                    CloseHandle(job_);
+                    job_ = nullptr;
+                }
+            }
+        }
+
         PROCESS_INFORMATION pi{};
         std::wstring mutableCmd = cmdline;
+        // 不挂起创建：父进程若恰好在 CreateProcess 与 AssignProcessToJobObject
+        // 之间被强杀，挂起的子进程没人能回收，会变成永不退出的残留进程。
+        // 直接启动后，即使没来得及加入 Job，父进程死亡关闭 stdin 也会让后端退出。
         DWORD flags = CREATE_NO_WINDOW;
         if (attrOk) flags |= EXTENDED_STARTUPINFO_PRESENT;
 
@@ -251,6 +275,7 @@ public:
             return false;
         }
 
+        if (job_) AssignProcessToJobObject(job_, pi.hProcess);
         CloseHandle(pi.hThread);
         childIn_ = inWrite;
         childOut_ = outRead;
@@ -282,24 +307,40 @@ public:
     }
 
     void stop() {
+        // 先关 stdin 给后端一个正常退出的机会，超时就强制结束。必须先结束
+        // 进程（或关闭 Job）再回收读线程：以前先 join 再 Terminate，后端卡住时
+        // 会一直等 ReadFile 返回，退出看起来没完成。
         if (childIn_) {
             CloseHandle(childIn_);
             childIn_ = nullptr;
+        }
+        if (proc_) {
+            if (WaitForSingleObject(proc_, 500) == WAIT_TIMEOUT) {
+                TerminateProcess(proc_, 0);
+                WaitForSingleObject(proc_, 2000);
+            }
+        }
+        if (job_) {
+            // 关闭带 KILL_ON_JOB_CLOSE 的 Job：后端若还活着，以及它派生的
+            // 任何子进程，都会在这里被系统清理掉。
+            CloseHandle(job_);
+            job_ = nullptr;
+        }
+        if (reader_.joinable()) {
+            // 兜底取消阻塞在匿名管道上的 ReadFile，保证 join 不会卡死。
+            if (childOut_) CancelIoEx(childOut_, nullptr);
+            reader_.join();
         }
         if (childOut_) {
             CloseHandle(childOut_);
             childOut_ = nullptr;
         }
-        if (reader_.joinable()) reader_.join();
         if (proc_) {
-            DWORD code = 0;
-            if (GetExitCodeProcess(proc_, &code) && code == STILL_ACTIVE) {
-                TerminateProcess(proc_, 0);
-            }
             CloseHandle(proc_);
             proc_ = nullptr;
         }
         alive_ = false;
+        pid_ = 0;
     }
 
     // 发送一行 NDJSON（自动补 \n）
@@ -390,6 +431,7 @@ private:
     HANDLE childIn_ = nullptr;
     HANDLE childOut_ = nullptr;
     HANDLE proc_ = nullptr;
+    HANDLE job_ = nullptr;
     DWORD pid_ = 0;
     std::atomic<bool> alive_{false};
     Backend backendKind_ = Backend::Auto;

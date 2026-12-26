@@ -14,6 +14,7 @@
 #include "app.hpp"
 #include "bridge.hpp"
 #include "log.hpp"
+#include "mcp.hpp"
 #include "term.hpp"
 #include "tui.hpp"
 
@@ -164,6 +165,10 @@ std::wstring extractEmbeddedBridge() {
 }  // namespace
 
 int main(int argc, char** argv) {
+    // MCP stdout is reserved for JSON-RPC. Do not initialize a terminal or
+    // start a second game backend in this process.
+    if (argc > 1 && std::strcmp(argv[1], "--mcp-stdio") == 0)
+        return mist::runMcpStdio(argc, argv);
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
 
@@ -188,6 +193,7 @@ int main(int argc, char** argv) {
             printUtf8("  --connect <地址>[:端口]  启动后自动连接\n");
             printUtf8("  --name <用户名>          登录用户名\n");
             printUtf8("  --mcver <版本>           如 1.21.4 / 1.20.1 / 26.1 / auto\n");
+            printUtf8("  --mcp-stdio --attach <值>  stdio MCP，配置在主页按 M 复制\n");
 #ifdef MISTCRAFT_NO_LOG
             printUtf8("  --backend <go|auto>       使用内嵌 Go 后端\n");
 #else
@@ -331,6 +337,7 @@ int main(int argc, char** argv) {
 #endif
 
     mist::App app(bridge);
+    mist::McpEndpoint mcp;
     app.startup();
     if (!target.empty()) {
         app.configure(target, userName, mcVersion);
@@ -363,6 +370,24 @@ int main(int argc, char** argv) {
             }
         }
 
+        // Local opt-in/revoke is processed before any pending Agent command.
+        mist::App::McpAction action;
+        while (app.takeMcpAction(action)) {
+            if (action == mist::App::McpAction::Revoke ||
+                (action == mist::App::McpAction::Toggle && app.mcpEnabled())) {
+                mcp.disable();
+                app.setMcpState(false, false, false, "已关闭 MCP，旧接入配置已失效");
+                if (action == mist::App::McpAction::Revoke) term.discardInput();
+            } else if (action == mist::App::McpAction::Toggle) {
+                if (mcp.enable()) app.setMcpState(true, false, false, "按 C 复制 command 和 args");
+                else app.setMcpState(false, false, false, "无法开启本地 MCP，请重试");
+            } else if (app.mcpEnabled()) {
+                const bool copied = mist::setClipboardText(mcp.connectionConfig());
+                app.setMcpState(true, app.mcpAttached(), app.mcpControlled(),
+                                copied ? "已复制 MCP 配置，请粘贴到 Agent 客户端" : "无法写入剪贴板，请重试");
+            }
+        }
+
         // ── 后端事件 ──
         std::string line;
         int drained = 0;
@@ -378,6 +403,10 @@ int main(int argc, char** argv) {
             backendDeadNotified = true;
             app.noteBackendDown();
         }
+
+        const bool wasControlled = app.mcpControlled();
+        if (!app.shouldQuit()) mcp.tick(app);
+        if (wasControlled && !app.mcpControlled()) term.discardInput();
 
         // ── 渲染 ──
         int w = 0, h = 0;
@@ -403,6 +432,7 @@ int main(int argc, char** argv) {
     }
 
     // ── 收尾 ──
+    mcp.disable();
     mist::logx::write("exit", "client shutting down");
     bridge.send("{\"cmd\":\"quit\"}");
     bridge.stop();

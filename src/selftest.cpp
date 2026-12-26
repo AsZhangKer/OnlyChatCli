@@ -1,5 +1,6 @@
 // TUI 渲染自检：不依赖真实终端和网络，直接构造状态看排版
-// 编译：g++ -std=c++20 -O1 -Isrc -I. -o build\selftest.exe src\selftest.cpp src\app.cpp src\config.cpp
+// 编译：g++ -std=c++20 -O1 -Isrc -I. -o build\selftest.exe src\selftest.cpp src\app.cpp src\app_mcp.cpp src\config.cpp -luser32
+#include <algorithm>
 #include <cstdio>
 #include <iostream>
 #include <string>
@@ -394,5 +395,99 @@ int main() {
     std::cout << "mouse account and on-screen keyboard: " << (accountOK ? "PASS" : "FAIL") << std::endl;
     std::cout << "mouse chat, player selection, background: " << (chatOK ? "PASS" : "FAIL") << std::endl;
     if (!hintOK || !menuOK || !formOK || !accountOK || !chatOK) return 1;
-    return 0;
+
+    mist::App agent(bridge);
+    agent.startup();
+    mist::App::McpAction action{};
+    const bool opens = mouseClick(agent, W, H, MA::Key, -999, K::Char, L'm') &&
+                       agent.screen() == mist::Screen::McpSettings;
+    press(agent, K::Enter);
+    const bool settingsOK = opens && agent.takeMcpAction(action) && action == mist::App::McpAction::Toggle;
+    agent.setMcpState(true, true, false);
+    typeChar(agent, L'c');
+    const bool copyOK = agent.takeMcpAction(action) && action == mist::App::McpAction::Copy;
+    press(agent, K::Esc);
+    agent.configure("example.invalid", "AgentTest", "1.20.1");
+    agent.autoConnect();
+    typeText(agent, "unsent draft");
+    const auto draft = agent.input();
+    std::vector<mist::MouseHit> unlockedHits;
+    mist::tui::render(agent, W, H, nullptr, &unlockedHits);
+    agent.setMcpState(true, true, true);
+    // Even a hit left over from a previous render must not run.
+    agent.setMouseHits(std::move(unlockedHits));
+    mist::InputEvent lockedMouse{};
+    lockedMouse.isMouse = lockedMouse.leftUp = true;
+    lockedMouse.mouseX = 1; lockedMouse.mouseY = H - 1;
+    agent.onMouse(lockedMouse);
+    press(agent, K::CtrlC);
+    press(agent, K::Enter);
+    typeText(agent, "ignore this");
+    std::vector<mist::MouseHit> lockedHits;
+    const auto orange = mist::tui::render(agent, W, H, nullptr, &lockedHits);
+    press(agent, K::F12);
+    const bool lockOK = !agent.shouldQuit() && !agent.mouseMenuOpen() && agent.input() == draft &&
+        lockedHits.empty() && orange.find("\x1b[48;5;208m") != std::string::npos &&
+        orange.find("AI 接管中") != std::string::npos && agent.takeMcpAction(action) &&
+        action == mist::App::McpAction::Revoke;
+    agent.setMcpState(false, false, false);
+    typeChar(agent, L'x');
+    const bool unlockOK = agent.input() == draft + "x" &&
+        mist::tui::render(agent, W, H).find("\x1b[48;5;208m") == std::string::npos;
+    std::cout << "MCP settings, orange footer, keyboard/mouse lock, and revoke: "
+              << (settingsOK && copyOK && lockOK && unlockOK ? "PASS" : "FAIL") << std::endl;
+
+    mist::App gui(bridge);
+    gui.setSize(W, H);
+    gui.startup();
+    gui.configure("example.invalid", "ContainerTest", "1.20");
+    gui.autoConnect();
+    inject(gui, R"({"ev":"state","session":"s1","value":"playing"})");
+    inject(gui, R"({"ev":"container_open","session":"s1","windowId":1,"inventoryType":3,"title":"请选择服区"})");
+    inject(gui, R"({"ev":"container_items","session":"s1","windowId":1,"stateId":9,"items":[
+        null,null,null,null,null,null,null,null,null,
+        null,null,{"id":14,"count":1,"item":"grass_block","name":"[原版生存]","lore":["三区","高版本原版生存"],"details":["附魔 #0 Lv1"]},
+        null,null,{"id":15,"count":1,"item":"dirt"}
+    ]})");
+    const auto guiText = plainize(mist::tui::render(gui, W, H));
+    std::vector<mist::MouseHit> containerHits;
+    mist::tui::render(gui, W, H, nullptr, &containerHits);
+    const bool containerRender = gui.panel() == mist::Panel::Container &&
+        guiText.find("请选择服区") != std::string::npos && guiText.find("原版") != std::string::npos &&
+        std::any_of(containerHits.begin(), containerHits.end(), [](const mist::MouseHit& h) {
+            return h.action == mist::MouseAction::ContainerSlot && h.value == 11;
+        });
+    bool containerClick = false;
+    for (auto it = containerHits.rbegin(); it != containerHits.rend(); ++it) {
+        if (it->action != mist::MouseAction::ContainerSlot || it->value != 11) continue;
+        const auto h = *it;
+        gui.setMouseHits(containerHits);
+        mist::InputEvent click{}; click.isMouse = true; click.leftUp = true;
+        click.mouseX = h.x; click.mouseY = h.y;
+        gui.onMouse(click);
+        containerClick = gui.container().selected == 11;
+        break;
+    }
+    const auto detailText = plainize(mist::tui::render(gui, W, H));
+    const bool containerDetail = detailText.find("三区") != std::string::npos &&
+        detailText.find("高版本原版生存") != std::string::npos && detailText.find("grass_block") != std::string::npos &&
+        detailText.find("附魔 #0 Lv1") != std::string::npos && detailText.find("dirt") != std::string::npos;
+    mist::tui::render(gui, W, H, nullptr, &containerHits);
+    bool rightAllowed = false;
+    for (auto it = containerHits.rbegin(); it != containerHits.rend(); ++it) {
+        if (it->action != mist::MouseAction::ContainerSlot || it->value != 11) continue;
+        const auto h = *it;
+        gui.setMouseHits(containerHits);
+        mist::InputEvent click{}; click.isMouse = true; click.rightUp = true;
+        click.mouseX = h.x; click.mouseY = h.y;
+        gui.onMouse(click);
+        rightAllowed = gui.container().selected == 11;
+        break;
+    }
+    inject(gui, R"({"ev":"container_close","session":"s1","windowId":1})");
+    const bool containerClose = !gui.container().open && gui.panel() == mist::Panel::None;
+    const bool containerOK = containerRender && containerClick && containerDetail && rightAllowed && containerClose;
+    std::cout << "container render/mouse left+right/lore/close: "
+              << (containerOK ? "PASS" : "FAIL") << std::endl;
+    return settingsOK && copyOK && lockOK && unlockOK && containerOK ? 0 : 1;
 }

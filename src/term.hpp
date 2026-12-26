@@ -75,7 +75,10 @@ inline bool setClipboardText(const std::string& utf8) {
     std::wstring wide(static_cast<size_t>(need), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), need);
 
-    if (!OpenClipboard(nullptr)) return false;
+    const HWND owner = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE,
+                                       nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!owner) return false;
+    if (!OpenClipboard(owner)) { DestroyWindow(owner); return false; }
     EmptyClipboard();
     const size_t bytes = (wide.size() + 1) * sizeof(wchar_t);
     HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, bytes);
@@ -90,6 +93,7 @@ inline bool setClipboardText(const std::string& utf8) {
         if (!ok) GlobalFree(h);
     }
     CloseClipboard();
+    DestroyWindow(owner);
     return ok;
 }
 
@@ -238,6 +242,12 @@ public:
             if (GetTickCount() - start >= static_cast<DWORD>(timeoutMs)) return false;
             Sleep(2);
         }
+    }
+
+    void discardInput() {
+        queue_.clear();
+        if (inputValid()) FlushConsoleInputBuffer(in_);
+        lastButtons_ = 0;
     }
 
     void flush() {

@@ -33,7 +33,7 @@ for %%A in (%*) do (
   if /i "%%A"=="release" set "PUBLIC_RELEASE=1"
 )
 
-set "SRCS=src\main.cpp src\app.cpp src\config.cpp"
+set "SRCS=src\main.cpp src\app.cpp src\app_mcp.cpp src\mcp.cpp src\config.cpp"
 set "OUT=build\mistcraft.exe"
 set "TMPOUT=build\mistcraft.tmp.exe"
 
@@ -101,12 +101,12 @@ set "CXXFLAGS=-std=c++20 -Wall -Wextra -Wno-unused-parameter -Isrc -I."
 if /i "%CFG%"=="debug" goto MINGW_DBG
 
 echo [BUILD] MinGW release ...
-g++ %CXXFLAGS% -O2 -DNDEBUG -ffunction-sections -fdata-sections -Wl,--gc-sections -static -s -o "%TMPOUT%" %SRCS%
+g++ %CXXFLAGS% -O2 -DNDEBUG -ffunction-sections -fdata-sections -Wl,--gc-sections -static -s -o "%TMPOUT%" %SRCS% -lbcrypt -ladvapi32
 goto MINGW_CHECK
 
 :MINGW_DBG
 echo [BUILD] MinGW debug ...
-g++ %CXXFLAGS% -g -O0 -o "%TMPOUT%" %SRCS%
+g++ %CXXFLAGS% -g -O0 -o "%TMPOUT%" %SRCS% -lbcrypt -ladvapi32
 
 :MINGW_CHECK
 if errorlevel 1 (
@@ -179,7 +179,7 @@ set "MSVCLINK=/DEBUG"
 echo [BUILD] MSVC debug ...
 
 :MSVC_BUILD
-cl %MSVCFLAGS% /Fe:"%TMPOUT%" /Fo:"%OBJ%\\" %SRCS% /link %MSVCLINK% /SUBSYSTEM:CONSOLE user32.lib %RESARG%
+cl %MSVCFLAGS% /Fe:"%TMPOUT%" /Fo:"%OBJ%\\" %SRCS% /link %MSVCLINK% /SUBSYSTEM:CONSOLE user32.lib bcrypt.lib advapi32.lib %RESARG%
 if errorlevel 1 (
   echo.
   echo [FAILED] compile error

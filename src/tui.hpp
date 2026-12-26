@@ -27,6 +27,7 @@ namespace tui {
 // ── 颜色常量 ─────────────────────────────────────────────────
 inline const char* kReset = "\x1b[0m";
 inline const char* kBar = "\x1b[48;5;24m\x1b[97m";      // 状态栏：深蓝底白字
+inline const char* kAgentBar = "\x1b[48;5;208m\x1b[30m"; // Agent 接管：橙底黑字
 inline const char* kDim = "\x1b[90m";
 inline const char* kAccent = "\x1b[38;5;39m";           // 强调色（青蓝）
 inline const char* kOk = "\x1b[38;5;40m";
@@ -226,6 +227,7 @@ inline std::string buildStatusBar(const App& app, int width) {
             case Screen::ServerList: right = " 服务器列表 "; break;
             case Screen::ServerEdit: right = " 编辑服务器 "; break;
             case Screen::AccountList: right = " 账户 "; break;
+            case Screen::McpSettings: right = " MCP 设置 "; break;
             case Screen::Chat: right = " 服务器列表 "; break;
         }
     }
@@ -375,6 +377,160 @@ inline std::vector<std::string> buildModalPanel(const App& app, int width, int h
     return lines;
 }
 
+// ── 服务端容器面板（箱子菜单等）──────────────────────────────
+inline std::vector<std::string> buildContainerPanel(const App& app, int width, int height,
+                                                    std::vector<MouseHit>* hits = nullptr, int x = 0) {
+    const auto& c = app.container();
+    if (!c.open) return {};
+    const int w = std::max(20, width);
+    const int h = std::max(3, height);
+    std::vector<std::string> lines;
+
+    auto fullLine = [&](const std::string& prefix) {
+        std::string line = std::string(kPanel) + prefix;
+        const size_t used = display_width(line);
+        if (used < static_cast<size_t>(w)) line += std::string(static_cast<size_t>(w) - used, ' ');
+        return line + kReset;
+    };
+
+    const int total = static_cast<int>(c.items.size());
+    const int invCount = total > 36 ? 36 : 0;
+    const int containerSlots = total > 36 ? total - 36 : total;
+    const int invStart = containerSlots;
+    const int sel = std::clamp(c.selected, 0, std::max(0, total - 1));
+
+    std::string title = " 容器: " + (c.title.empty() ? std::string("菜单") : c.title);
+    title += "  [" + std::to_string(sel + 1) + "/" + std::to_string(std::max(1, total)) + "]";
+    lines.push_back(fullLine(std::string(kAccent) + title + kReset + kPanel));
+
+    struct CRow {
+        int start = -1;
+        int count = 0;
+        std::string label;
+    };
+    const int narrowBlock = 4;
+    const int detailReserve = h >= 14 ? 4 : (h >= 9 ? 2 : 1);
+    const bool grid = w >= 45;
+
+    if (grid) {
+        std::vector<CRow> rows;
+        for (int start = 0; start < containerSlots; start += 9)
+            rows.push_back({start, std::min(9, containerSlots - start), {}});
+        if (invCount > 0) {
+            rows.push_back({-1, 0, "背包"});
+            for (int start = invStart; start < total; start += 9)
+                rows.push_back({start, std::min(9, total - start), {}});
+        }
+        auto rowOf = [&](int slot) {
+            for (int i = 0; i < static_cast<int>(rows.size()); ++i)
+                if (rows[static_cast<size_t>(i)].start >= 0 && slot >= rows[static_cast<size_t>(i)].start &&
+                    slot < rows[static_cast<size_t>(i)].start + rows[static_cast<size_t>(i)].count) return i;
+            return 0;
+        };
+        const int maxGrid = std::max(1, h - 1 - detailReserve);
+        int firstRow = 0;
+        if (static_cast<int>(rows.size()) > maxGrid) {
+            const int sr = rowOf(sel);
+            firstRow = std::clamp(sr - maxGrid / 2, 0, static_cast<int>(rows.size()) - maxGrid);
+        }
+        const int cellW = std::max(4, w / 9);
+        const int lastRow = std::min(static_cast<int>(rows.size()), firstRow + maxGrid);
+        for (int ri = firstRow; ri < lastRow; ++ri) {
+            const CRow& row = rows[static_cast<size_t>(ri)];
+            if (row.start < 0) {
+                lines.push_back(fullLine(std::string(kDim) + " " + row.label + kReset + kPanel));
+                continue;
+            }
+            std::string line = kPanel;
+            for (int col = 0; col < row.count; ++col) {
+                const int slot = row.start + col;
+                const ContainerItem& it = c.items[static_cast<size_t>(slot)];
+                std::string label = it.present
+                    ? (!it.name.empty() ? it.name
+                                        : (!it.item.empty() ? it.item : "#" + std::to_string(it.id)))
+                    : std::string("·");
+                if (it.present && it.count > 1) label += "x" + std::to_string(it.count);
+                label = truncate_to_width(label, static_cast<size_t>(std::max(1, cellW - 1)), true);
+                const std::string cell = padRight(" " + label, static_cast<size_t>(cellW));
+                if (slot == sel) {
+                    line += kSel;
+                    line += cell;
+                    line += kReset;
+                    line += kPanel;
+                } else {
+                    line += cell;
+                }
+                if (hits) mouseRow(hits, x + col * cellW, 1 + static_cast<int>(lines.size()),
+                                   cellW, 1, MouseAction::ContainerSlot, slot);
+            }
+            const size_t used = display_width(line);
+            if (used < static_cast<size_t>(w)) line += std::string(static_cast<size_t>(w) - used, ' ');
+            lines.push_back(line + kReset);
+        }
+    } else {
+        const int maxItems = std::max(1, h - 1 - std::max(detailReserve, narrowBlock));
+        int first = 0;
+        if (total > maxItems) first = std::clamp(sel - maxItems / 2, 0, total - maxItems);
+        const int last = std::min(total, first + maxItems);
+        for (int slot = first; slot < last; ++slot) {
+            const ContainerItem& it = c.items[static_cast<size_t>(slot)];
+            std::string body = " " + std::to_string(slot) + ". ";
+            if (it.present) {
+                body += !it.name.empty() ? it.name : (!it.item.empty() ? it.item : "#" + std::to_string(it.id));
+                if (it.count > 1) body += " x" + std::to_string(it.count);
+            } else {
+                body += "·";
+            }
+            body = truncate_to_width(body, static_cast<size_t>(std::max(1, w - 1)), true);
+            body = padRight(body, static_cast<size_t>(std::max(1, w - 1)));
+            if (slot == sel) lines.push_back(std::string(kSel) + body + kReset);
+            else lines.push_back(std::string(kPanel) + body + kReset);
+            if (hits) mouseRow(hits, x, 1 + static_cast<int>(lines.size()),
+                               w, 1, MouseAction::ContainerSlot, slot);
+        }
+    }
+
+    std::vector<std::pair<const char*, std::string>> detail;
+    auto pushWrapped = [&](const char* style, const std::string& text, const std::string& prefix) {
+        const int availInt = std::max(4, w - 2 - static_cast<int>(display_width(prefix)));
+        const size_t avail = static_cast<size_t>(availInt);
+        for (const auto& part : wrap_to_width(text, avail)) detail.emplace_back(style, prefix + part);
+    };
+    const ContainerItem* item = (total > 0 && sel >= 0 && sel < total && c.items[static_cast<size_t>(sel)].present)
+                                    ? &c.items[static_cast<size_t>(sel)] : nullptr;
+    if (!item) {
+        detail.emplace_back(kDim, " 槽位 " + std::to_string(sel) + " · 空");
+    } else {
+        const std::string itemKey = !item->item.empty() ? item->item : "ID " + std::to_string(item->id);
+        detail.emplace_back(kAccent, " 槽位 " + std::to_string(sel) + " · " + itemKey +
+                                         " · 数量 " + std::to_string(item->count));
+        if (!item->name.empty()) {
+            pushWrapped("\x1b[38;5;255m", item->name, " 名称: ");
+        }
+        for (const auto& d : item->details) pushWrapped(kDim, d, " ");
+        if (!item->lore.empty()) {
+            detail.emplace_back(kDim, " Lore:");
+            for (const auto& l : item->lore) pushWrapped("\x1b[38;5;252m", l, " ");
+        }
+    }
+
+    const int avail = h - static_cast<int>(lines.size());
+    if (avail > 0) {
+        const int maxScroll = std::max(0, static_cast<int>(detail.size()) - avail);
+        const int start = std::clamp(c.detailScroll, 0, maxScroll);
+        for (int i = start; i < static_cast<int>(detail.size()) && i < start + avail; ++i) {
+            const auto& [style, text] = detail[static_cast<size_t>(i)];
+            std::string line = std::string(kPanel) + style + text;
+            const size_t used = display_width(line);
+            if (used < static_cast<size_t>(w)) line += std::string(static_cast<size_t>(w) - used, ' ');
+            lines.push_back(line + kReset);
+        }
+    }
+    while (static_cast<int>(lines.size()) < h) lines.push_back(fullLine(""));
+    if (static_cast<int>(lines.size()) > h) lines.resize(static_cast<size_t>(h));
+    return lines;
+}
+
 // ── 帮助面板 ─────────────────────────────────────────────────
 inline std::vector<std::string> buildHelpPanel(int width, int height) {
     std::vector<std::string> lines;
@@ -391,6 +547,7 @@ inline std::vector<std::string> buildHelpPanel(int width, int height) {
         {"K", "玩家侧栏（焦点不在输入框时）"},
         {"L", "完整玩家列表（焦点不在输入框时）"},
         {"H", "打开或关闭本帮助（焦点不在输入框时）"},
+        {"容器菜单", "方向键选择，Enter 左键，X 右键，PgUp/PgDn 翻详情，Esc 关闭；鼠标可直接左右键点击"},
         {"C", "账户管理（连接保持）"},
         {"P", "挂后台，回服务器列表（连接保持）"},
         {"Q / R", "退出当前服务器（断开连接）"},
@@ -928,8 +1085,12 @@ inline std::vector<std::string> renderChat(const App& app, int width, int height
     if (app.showHelp()) helpLines = buildHelpPanel(chatW, contentH);
 
     std::vector<std::string> modalLines;
-    if (app.panel() != Panel::None && app.panel() != Panel::Help) {
+    if (app.panel() == Panel::PlayerList) {
         modalLines = buildModalPanel(app, chatW, contentH,hits);
+    }
+    std::vector<std::string> containerLines;
+    if (app.panel() == Panel::Container && app.container().open) {
+        containerLines = buildContainerPanel(app, chatW, contentH, hits, 0);
     }
 
 
@@ -940,7 +1101,9 @@ inline std::vector<std::string> renderChat(const App& app, int width, int height
     // 内容区
     for (int r = 0; r < contentH; ++r) {
         std::string left;
-        if (!modalLines.empty()) {
+        if (!containerLines.empty()) {
+            if (r < static_cast<int>(containerLines.size())) left = containerLines[static_cast<size_t>(r)];
+        } else if (!modalLines.empty()) {
             if (r < static_cast<int>(modalLines.size())) left = modalLines[static_cast<size_t>(r)];
         } else if (!helpLines.empty()) {
             if (r < static_cast<int>(helpLines.size())) left = helpLines[static_cast<size_t>(r)];
@@ -1173,6 +1336,32 @@ inline void drawMouseMenu(std::vector<std::string>& screen,int w,int h,const App
     screen[static_cast<size_t>(y)]=fitTo(nav,static_cast<size_t>(w))+kReset;
 }
 
+inline std::vector<std::string> renderMcpSettings(const App& app, int width, int height) {
+    std::vector<std::string> lines;
+    auto add = [&](const std::string& line) {
+        if (static_cast<int>(lines.size()) < height)
+            lines.push_back(fitTo(line, static_cast<size_t>(width)) + kReset);
+    };
+    add(std::string(kBar) + " MCP 设置");
+    add("");
+    const char* state = app.mcpControlled() ? "AI 已接管" : app.mcpAttached() ? "Agent 已连接" :
+                        app.mcpEnabled() ? "等待 Agent 连接" : "已关闭";
+    add("  状态    " + std::string(state));
+    add("  传输    stdio（本机）");
+    add("");
+    if (!app.mcpNotice().empty()) add("  " + app.mcpNotice());
+    else add("  启用后，复制配置到受信任的 Agent 客户端。");
+    if (app.mcpEnabled()) {
+        add("  command  当前 mistcraft.exe 的完整路径");
+        add("  args     --mcp-stdio --attach <本次接入值>");
+    }
+    add("");
+    add("  只读查询不会锁定；接管时底栏显示橙色。");
+    add("  接管期间按 F12 关闭 MCP，立即收回键鼠。");
+    add("  旧配置会在关闭 MCP 或退出后失效。");
+    return lines;
+}
+
 // ── 顶层 ─────────────────────────────────────────────────────
 inline std::string render(const App& app, int width, int height,
                           std::vector<int>* chatLineMap = nullptr, std::vector<MouseHit>* hits = nullptr) {
@@ -1190,6 +1379,7 @@ inline std::string render(const App& app, int width, int height,
         case Screen::ServerList: left = renderServerList(app, leftW, bodyH,hits); break;
         case Screen::ServerEdit: left = renderServerEdit(app, leftW, bodyH,hits); break;
         case Screen::AccountList: left = renderAccountList(app, leftW, bodyH,hits); break;
+        case Screen::McpSettings: left = renderMcpSettings(app, leftW, bodyH); break;
         case Screen::Chat: left = renderChat(app, leftW, bodyH, chatLineMap,hits); break;
     }
 
@@ -1224,16 +1414,22 @@ inline std::string render(const App& app, int width, int height,
             screen[static_cast<size_t>(row)]=fitTo(line,static_cast<size_t>(width))+kReset;
         }
     }
-    std::string bar=std::string(kBar)+" ";
-    int x=1;
-    auto add=[&](const Control& c){addButton(bar,hits,x,bodyH,c);x+=static_cast<int>(display_width(buttonText(c)))+1;bar+=' ';};
-    add(action("菜单",MouseAction::Menu));
-    for(const auto& c:buttons) {
-        if(x+static_cast<int>(display_width(buttonText(c)))>width) break;
-        add(c);
+    if (app.mcpControlled()) {
+        if (hits) hits->clear();
+        const char* label = width < 22 ? "AI 接管 · F12 收回" : " AI 接管中 · F12 收回";
+        screen.push_back(std::string(kAgentBar) + fitTo(label, static_cast<size_t>(width)) + kReset);
+    } else {
+        std::string bar=std::string(kBar)+" ";
+        int x=1;
+        auto add=[&](const Control& c){addButton(bar,hits,x,bodyH,c);x+=static_cast<int>(display_width(buttonText(c)))+1;bar+=' ';};
+        add(action("菜单",MouseAction::Menu));
+        for(const auto& c:buttons) {
+            if(x+static_cast<int>(display_width(buttonText(c)))>width) break;
+            add(c);
+        }
+        screen.push_back(fitTo(bar,static_cast<size_t>(width))+kReset);
+        if(app.mouseMenuOpen()) drawMouseMenu(screen,width,height,app,hits,buttons);
     }
-    screen.push_back(fitTo(bar,static_cast<size_t>(width))+kReset);
-    if(app.mouseMenuOpen()) drawMouseMenu(screen,width,height,app,hits,buttons);
 
     std::string out;
     out.reserve(static_cast<size_t>(width * height * 4 + 4096));

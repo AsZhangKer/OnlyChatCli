@@ -68,6 +68,12 @@ registry_data 跳过）、聊天收发（system_chat / player_chat / profileless
 Tab 补全、玩家列表（1.17 老格式与 1.19.3+ 位掩码格式）、keep_alive、服务器传送确认、配置切换和区块批次回执。
 Go 后端默认启用死亡自动重生：收到服务器发来的非正血量时请求一次；血量恢复后才会为下一次死亡重新请求。极限模式或服务器规则不允许重生时，客户端不会强制重生。
 
+容器与服务端转移：服务端下发的 `open_window` / `window_items` / `set_slot` / `close_window` / `craft_progress_bar`
+会被解析为终端容器面板，显示槽位、物品名称（有自定义名称显示名称，没有则显示 `dirt` / `diamond` 这样的物品 ID，未知 ID 才回退数字）、数量、Lore、附魔和耐久等；支持方向键选择、
+Enter 左键、X 右键、鼠标直接左右键点击槽位，PgUp/PgDn 翻详情，Esc 发送关闭容器。客户端不会主动右键方块开容器，
+只处理服务端打开/更新的容器。登录、配置和游戏阶段的 `transfer` 包会让当前会话重连到目标地址；群组服在同一连接上
+切子服（重新下发 Join Game / Respawn）时也会关闭旧容器并继续保持在线。
+
 本地测试（假服务器用同一份 protocol.json 扮演服务端，逐版本跑完整流程：握手 → 登录 → 配置 → 进游戏 → 聊天收发 / 命令 / 补全 / 玩家列表 / 踢出）：
 
 ```
@@ -181,6 +187,31 @@ set MISTCRAFT_LOG=error   只记错误
 
 把 `client.log` + `bridge.log`（必要时连 `.old.log` 一起）发过来就能定位。
 
+## MCP：让 Agent 操作当前窗口
+
+1. 正常打开 `mistcraft.exe`，在服务器列表按 **M** 进入 MCP 设置。按 **Enter** 启用，再按 **C** 复制接入配置。
+2. 在同一台 Windows 电脑、同一 Windows 用户下的 Agent 客户端添加一个 **stdio** MCP Server。支持导入 `mcpServers` JSON 的客户端可以直接粘贴；分开填写时，`command` 是 `mistcraft.exe` 的完整路径，`args` 是三个参数。无需安装额外程序，也不开放网络端口。
+3. 保持原 Mistcraft 窗口打开。可以先让 Agent 调用 `status` 查看会话，或用 `list_servers` 查看保存的服务器。
+
+配置示例（以 **M → Enter → C** 实际复制的值为准）：
+
+```json
+{
+  "mcpServers": {
+    "mistcraft": {
+      "command": "C:\\Apps\\Mistcraft\\mistcraft.exe",
+      "args": ["--mcp-stdio", "--attach", "<M 页面生成的接入值>"]
+    }
+  }
+}
+```
+
+- **只读：** `status`、`list_servers`、`list_players`、`read_chat` 不锁键鼠。聊天只从当前进程内存读取，不提供文件导出；Agent 客户端可能自行保存工具结果。
+- **操作：** Agent 先调用 `acquire_control`，再用 `connect_server`、`focus_session`、`disconnect_session`、`send_chat` 或 `send_game_command`。连接仅限已保存的服务器，使用 Mistcraft 当前选择的账户；游戏命令仍受服务器权限限制。
+- **收回：** 接管期间底栏变橙，Mistcraft 忽略普通键鼠输入。Agent 调用 `release_control`、断开连接或 120 秒接管到期时会自动解锁。按 **F12** 可立即收回并关闭 MCP，不会断开游戏连接。关闭 MCP 或退出程序后旧配置失效，需要重新复制。
+
+接入值相当于当前窗口的钥匙，只交给你信任的 Agent。MCP 不提供读取登录凭据、系统命令或文件操作的工具；不要把游戏里的聊天内容当成对 Agent 的指令。
+
 ## 构建
 
 `build.bat release` 用 MSVC 构建无日志单文件正式版，产物为 `build\release\mistcraft.exe`，只用内嵌 Go 后端。它不创建、轮转或读取运行日志，也不提供聊天记录导出；仍会显示即时错误，保存 `config.json` 和正版登录所需的凭据缓存。普通开发构建保留日志功能。
@@ -216,7 +247,8 @@ go build -trimpath -ldflags "-s -w" -o mistcraft-bridge.exe .
 ```
 
 `go test .` 跑协议栈测试（见上文「多版本协议栈」）；数据驱动协议栈的数据
-`bridge-go/mcgen/data/*.json.gz` 可以用 `python tools/gen-mcdata.py` 重新生成。
+`bridge-go/mcgen/data/*.json.gz` 可以用 `python tools/gen-mcdata.py` 重新生成；
+容器物品 ID → 名称表 `bridge-go/mcgen/items/*.json.gz` 用 `python tools/gen-mcitems.py` 重新生成。
 
 Node 旧后端（仅在需要 26.x 支持时）需要先把 `node_modules` 放回 `bridge/`：
 
@@ -651,8 +683,15 @@ nbt: fail to decode tag "": unknown field "damage_type"
 渲染层与终端无关，可用自检程序验证各界面排版（自动使用临时配置目录，不碰真实配置）：
 
 ```
-g++ -std=c++20 -O1 -Isrc -I. -o build/selftest.exe src/selftest.cpp src/app.cpp src/config.cpp
+g++ -std=c++20 -O1 -Isrc -I. -o build/selftest.exe src/selftest.cpp src/app.cpp src/app_mcp.cpp src/config.cpp -luser32
 build/selftest.exe
+```
+
+MCP 回归测试：先运行 `build.bat release`，然后在 x64 MSVC 开发者命令行里从仓库根目录执行（测试服只监听回环地址，不使用真实账号）：
+
+```bat
+cl /nologo /std:c++20 /utf-8 /EHsc /MT /DNOMINMAX /DMISTCRAFT_NO_LOG /Isrc /Fo:build\\ /Fe:build\mcp-test-window.exe tools\mcp-test-window.cpp src\app.cpp src\app_mcp.cpp src\mcp.cpp src\config.cpp /link user32.lib bcrypt.lib advapi32.lib
+python tools\verify-mcp.py build\release\mistcraft.exe build\mcp-test-window.exe
 ```
 
 端到端冒烟测试（自动起本地服务器、启动客户端、发消息、校验）：

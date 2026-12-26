@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -85,7 +86,15 @@ type genClient struct {
 	tabCount   int32
 	nextTabID  atomic.Int32
 	inGameFlag atomic.Bool
+
+	cMu       sync.Mutex
+	container *containerState
+
+	transferHost string
+	transferPort int
 }
+
+var errServerTransfer = errors.New("server transfer requested")
 
 func (g *genClient) emit(ev map[string]any) {
 	if g.opt.Emit != nil {
@@ -244,6 +253,93 @@ func (g *genClient) run() error {
 			}
 		}
 	}
+	for {
+		if atomic.LoadInt32(&g.closed) != 0 {
+			return nil
+		}
+		err := g.connectAndPlay()
+		if errors.Is(err, errServerTransfer) && g.transferHost != "" {
+			target := transferTarget{host: g.transferHost, port: g.transferPort}
+			g.transferHost, g.transferPort = "", 0
+			g.detachConn()
+			g.beginTransfer(target)
+			continue
+		}
+		if err == nil {
+			g.setState("disconnected")
+		}
+		return err
+	}
+}
+
+type transferTarget struct {
+	host string
+	port int
+}
+
+func validTransferTarget(host string, port int) bool {
+	if host == "" || len(host) > 255 || port < 1 || port > 65535 {
+		return false
+	}
+	for _, r := range host {
+		if r <= 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// handleTransferPacket implements the vanilla Transfer (1.20.5+): leave the
+// current downstream server and reconnect the same client session to the
+// requested host/port, keeping the account token and logical session ID.
+func (g *genClient) handleTransferPacket(p map[string]any) error {
+	host := strOf(p["host"])
+	port := int(toInt64(p["port"]))
+	if !validTransferTarget(host, port) {
+		g.logf("warn", "ignored invalid transfer target host=%q port=%d", host, port)
+		return nil
+	}
+	g.transferHost, g.transferPort = host, port
+	return errServerTransfer
+}
+
+func (g *genClient) detachConn() {
+	g.connMu.Lock()
+	if g.conn != nil {
+		_ = g.conn.Close()
+		g.conn = nil
+	}
+	g.connMu.Unlock()
+}
+
+func (g *genClient) beginTransfer(t transferTarget) {
+	g.opt.Host, g.opt.Port = t.host, t.port
+	g.enc, g.dec = nil, nil
+	g.threshold = -1
+	g.inGameFlag.Store(false)
+	g.loaded, g.hasPosition, g.respawnRequested = false, false, false
+	g.position = [3]float64{}
+	g.angles = [2]float64{}
+
+	g.chatMu.Lock()
+	g.chat.ring = [20][]byte{}
+	g.chat.pending, g.chat.next, g.chat.index = 0, 0, 0
+	g.chat.previous, g.chat.older = nil, nil
+	g.chat.active = false
+	g.chatMu.Unlock()
+
+	g.pMu.Lock()
+	g.players = map[string]*genPlayer{}
+	g.playerSeq = nil
+	g.pMu.Unlock()
+	g.emit(map[string]any{"ev": "players", "list": []any{}})
+	g.clearContainer(true)
+	g.logf("info", "server transfer -> %s:%d", t.host, t.port)
+	g.emit(map[string]any{"ev": "transfer", "host": t.host, "port": t.port})
+}
+
+func (g *genClient) connectAndPlay() error {
+	def := g.def
 	if atomic.LoadInt32(&g.closed) != 0 {
 		return nil
 	}
@@ -264,6 +360,7 @@ func (g *genClient) run() error {
 	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	g.br = bufio.NewReaderSize(conn, 64*1024)
 	g.threshold = -1
+	g.enc, g.dec = nil, nil
 
 	if err := g.handshake(); err != nil {
 		return err
@@ -282,7 +379,6 @@ func (g *genClient) run() error {
 	if err := g.play(); err != nil {
 		return err
 	}
-	g.setState("disconnected")
 	return nil
 }
 
@@ -679,9 +775,18 @@ func (g *genClient) config() error {
 			if err := g.declinePack("configuration", name, payload); err != nil {
 				return err
 			}
+		case "transfer":
+			p, err := g.decode("configuration", "toClient", name, payload)
+			if err != nil {
+				g.logf("warn", "configuration transfer decode: %v", err)
+				break
+			}
+			if err := g.handleTransferPacket(p); err != nil {
+				return err
+			}
 		case "registry_data", "custom_report_details", "server_links", "custom_payload",
 			"feature_flags", "tags", "remove_resource_pack", "store_cookie",
-			"transfer", "clear_dialog", "show_dialog":
+			"clear_dialog", "show_dialog":
 			// 跳过
 		default:
 			g.logf("debug", "config: skip %s len=%d", name, len(payload))
@@ -719,6 +824,8 @@ func (g *genClient) play() error {
 			if p, e := g.decode("play", "toClient", name, payload); e == nil {
 				g.applyWorldStats(p)
 			}
+			// 群组服切换子服时会在同一连接上重新下发 Join Game；旧菜单不能留着。
+			g.clearContainer(true)
 			if err := g.onPlayLogin(); err != nil {
 				return err
 			}
@@ -767,6 +874,8 @@ func (g *genClient) play() error {
 			if p, e := g.decode("play", "toClient", name, payload); e == nil {
 				g.applyWorldStats(p)
 			}
+			// 有些群组服用 Respawn/切维度完成子服切换，旧容器必须关闭。
+			g.clearContainer(true)
 			g.loaded = false
 			g.hasPosition = false
 		case "experience":
@@ -917,6 +1026,64 @@ func (g *genClient) play() error {
 				break
 			}
 			g.handlePlayerRemove(p)
+		case "open_window", "open_screen":
+			p, err := g.decode("play", "toClient", name, payload)
+			if err != nil {
+				g.logf("warn", "%s decode: %v", name, err)
+				break
+			}
+			g.handleContainerOpen(p)
+		case "window_items":
+			p, err := g.decode("play", "toClient", name, payload)
+			if err != nil {
+				g.logf("warn", "window_items decode: %v", err)
+				break
+			}
+			g.handleWindowItems(p)
+		case "set_slot":
+			p, err := g.decode("play", "toClient", name, payload)
+			if err != nil {
+				g.logf("warn", "set_slot decode: %v", err)
+				break
+			}
+			g.handleSetSlot(p)
+		case "close_window":
+			p, err := g.decode("play", "toClient", name, payload)
+			if err != nil {
+				g.logf("warn", "close_window decode: %v", err)
+				break
+			}
+			g.handleContainerClose(p)
+		case "craft_progress_bar":
+			p, err := g.decode("play", "toClient", name, payload)
+			if err != nil {
+				break
+			}
+			g.handleContainerProperty(p)
+		case "set_cursor_item":
+			p, err := g.decode("play", "toClient", name, payload)
+			if err != nil {
+				break
+			}
+			item := normalizeContainerSlot(p["contents"], g.def)
+			g.cMu.Lock()
+			if g.container != nil {
+				g.container.carried = item
+			}
+			open := g.container != nil
+			g.cMu.Unlock()
+			if open {
+				g.emit(map[string]any{"ev": "container_cursor", "carried": item})
+			}
+		case "transfer":
+			p, err := g.decode("play", "toClient", name, payload)
+			if err != nil {
+				g.logf("warn", "transfer decode: %v", err)
+				break
+			}
+			if err := g.handleTransferPacket(p); err != nil {
+				return err
+			}
 		case "position":
 			p, err := g.decode("play", "toClient", name, payload)
 			if err != nil {
@@ -1111,6 +1278,15 @@ func (g *genClient) ensurePlayer(uuid string) *genPlayer {
 	return p
 }
 
+// Both removal formats delete profiles first, then prune the order in one
+// pass under pMu. A rejoining UUID must not revive a previous slot.
+func (g *genClient) prunePlayerOrderLocked() {
+	g.playerSeq = slices.DeleteFunc(g.playerSeq, func(uuid string) bool {
+		_, present := g.players[uuid]
+		return !present
+	})
+}
+
 func (g *genClient) handlePlayerInfo(p map[string]any) {
 	g.pMu.Lock()
 	defer g.pMu.Unlock()
@@ -1144,6 +1320,9 @@ func (g *genClient) handlePlayerInfo(p map[string]any) {
 			case "remove_player":
 				delete(g.players, u)
 			}
+		}
+		if act == "remove_player" {
+			g.prunePlayerOrderLocked()
 		}
 	case map[string]any: // 1.19.3+：action 是位标志
 		add, _ := act["add_player"].(bool)
@@ -1189,6 +1368,7 @@ func (g *genClient) handlePlayerRemove(p map[string]any) {
 				delete(g.players, u)
 			}
 		}
+		g.prunePlayerOrderLocked()
 	}
 	g.emitPlayersLocked()
 }

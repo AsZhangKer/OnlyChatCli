@@ -49,6 +49,7 @@ enum class Screen {
     ServerList,   // 服务器列表
     ServerEdit,   // 服务器表单
     AccountList,  // 账户管理
+    McpSettings,  // Agent 接入
     Chat          // 聊天
 };
 
@@ -56,7 +57,8 @@ enum class Screen {
 enum class Panel {
     None,
     Help,
-    PlayerList
+    PlayerList,
+    Container
 };
 
 // ── 焦点所在栏 ───────────────────────────────────────────────
@@ -74,7 +76,8 @@ enum class Dialog {
 
 // Terminal cells, not byte offsets. The renderer owns hit geometry.
 enum class MouseAction { Key, Menu, MenuPage, Server, Account, FormField, EditInput,
-                         Player, Completion, Background, LeftFocus, ChatLine, Keyboard, LocalCommand };
+                         Player, Completion, Background, LeftFocus, ChatLine, Keyboard, LocalCommand,
+                         ContainerSlot };
 struct MouseHit {
     int x, y, w, h;
     MouseAction action;
@@ -103,6 +106,8 @@ struct ChatLine {
     std::string sender;
     int type = 0;            // 0=玩家聊天 1=系统 2=actionbar
     std::string time;
+    uint64_t sequence = 0;
+    bool serverMessage = false; // MCP exposes game messages, not local status/auth text
 };
 
 // ── 一个玩家 ─────────────────────────────────────────────────
@@ -112,6 +117,29 @@ struct PlayerEntry {
     int ping = -1;
     int gamemode = -1;
     bool self = false;
+};
+
+// ── 服务端容器（箱子菜单、熔炉等）────────────────────────────
+struct ContainerItem {
+    bool present = false;
+    int id = 0;
+    int count = 0;
+    std::string item;                 // 数字 ID 对应的物品名，如 dirt / diamond
+    std::string name;                 // custom_name / display.Name（没有则为空）
+    std::vector<std::string> lore;    // 每条已折成文本行
+    std::vector<std::string> details; // 附魔、耐久等附加信息
+};
+
+struct ContainerState {
+    bool open = false;
+    int windowId = -1;
+    int inventoryType = 0;
+    std::string title;
+    int stateId = 0;
+    std::vector<ContainerItem> items; // 容器槽位 + 玩家背包（后端原样下发）
+    ContainerItem carried;
+    int selected = 0;
+    int detailScroll = 0;
 };
 
 // ── 补全候选 ─────────────────────────────────────────────────
@@ -161,6 +189,7 @@ struct ServerSession {
     // 世界与聊天
     std::deque<ChatLine> chat;
     std::vector<PlayerEntry> players;
+    ContainerState container;
     int health = 20;
     int food = 20;
     int latency = -1;
@@ -233,6 +262,16 @@ public:
     void onBackendEventImpl(const std::string& jsonLine);
     void tick();
 
+    // Local MCP transport runs on the UI thread; only the window can enable it.
+    enum class McpAction { Toggle, Copy, Revoke };
+    bool takeMcpAction(McpAction& action);
+    void setMcpState(bool enabled, bool attached, bool controlled, const std::string& notice = {});
+    bool mcpEnabled() const { return mcpEnabled_; }
+    bool mcpAttached() const { return mcpAttached_; }
+    bool mcpControlled() const { return mcpControlled_; }
+    const std::string& mcpNotice() const { return mcpNotice_; }
+    std::string mcpOperate(const std::string& name, const std::string& arguments);
+
     // ── 渲染访问器 ──
     Screen screen() const { return screen_; }
     Panel panel() const { return panel_; }
@@ -263,6 +302,7 @@ public:
     // 前台会话的快捷访问（没有前台时返回安全默认值）
     const std::deque<ChatLine>& chat() const;
     const std::vector<PlayerEntry>& players() const;
+    const ContainerState& container() const;
     const std::string& input() const;
     size_t cursor() const;
     int scrollOffset() const;
@@ -375,6 +415,7 @@ private:
     void switchToSession(const std::string& targetId);
     void activateRightSelection();
     void onKeyServerList(const InputEvent& ev);
+    void onKeyMcpSettings(const InputEvent& ev);
     void onKeyServerEdit(const InputEvent& ev);
     void onKeyAccountList(const InputEvent& ev);
     void onKeyChat(const InputEvent& ev);
@@ -389,9 +430,14 @@ private:
     void handleCommandLine(const std::string& cmd);
     void addChat(ServerSession& s, const std::string& ansi, const std::string& plain,
                  int type, const std::string& sender,
-                 const std::string& rawJson = std::string());
+                 const std::string& rawJson = std::string(), bool serverMessage = false);
     void addSystem(ServerSession& s, const std::string& text);
     void addError(ServerSession& s, const std::string& text);
+    void clearContainer(ServerSession& s);
+    void containerClick(int slot, int button);
+    void containerMoveSelection(int dx, int dy);
+    void containerClose();
+    void containerScrollDetail(int delta);
     void insertChar(ServerSession& s, wchar_t wc);
     void insertText(ServerSession& s, const std::string& text);
     void backspace(ServerSession& s);
@@ -413,6 +459,12 @@ private:
     std::vector<MouseHit> mouseHits_;
     bool mouseHitsValid_ = false;
     bool mouseMenuOpen_ = false;
+    std::deque<McpAction> mcpActions_;
+    bool mcpEnabled_ = false;
+    bool mcpAttached_ = false;
+    bool mcpControlled_ = false;
+    std::string mcpNotice_;
+    uint64_t nextChatSequence_ = 1;
     bool mouseKeyboard_ = false;
     int mouseMenuPage_ = 0;
 

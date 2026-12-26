@@ -379,9 +379,9 @@ void App::setForeground(int index) {
                            std::to_string(s.port) + " account=" + s.account);
     fg_ = index;
     screen_ = Screen::Chat;
-    panel_ = Panel::None;
+    panel_ = s.container.open ? Panel::Container : Panel::None;
     focus_ = Focus::Left;
-    sessions_[static_cast<size_t>(index)]->inputFocused = true;
+    sessions_[static_cast<size_t>(index)]->inputFocused = !s.container.open;
     rightSel_ = 0;
     dirty_ = true;
 }
@@ -750,8 +750,85 @@ void App::disconnectSession(ServerSession& s, bool notify) {    logx::write("app
     s.conn = ConnState::Idle;
     s.latency = -1;
     s.players.clear();
+    clearContainer(s);
     if (notify) addSystem(s, "已断开连接");
     dirty_ = true;
+}
+
+void App::clearContainer(ServerSession& s) {
+    if (!s.container.open && s.container.items.empty()) return;
+    s.container = ContainerState{};
+    if (&s == fgPtr() && panel_ == Panel::Container) panel_ = Panel::None;
+    dirty_ = true;
+}
+
+void App::containerClick(int slot, int button) {
+    ServerSession* s = fgPtr();
+    if (!s || !s->container.open) return;
+    if (slot < 0 || slot >= static_cast<int>(s->container.items.size())) return;
+    if (button != 0 && button != 1) return;
+    s->container.selected = slot;
+    s->container.detailScroll = 0;
+    json j;
+    j["cmd"] = "container_click";
+    j["session"] = s->id;
+    j["windowId"] = s->container.windowId;
+    j["slot"] = slot;
+    j["button"] = button;
+    sendJson(j.dump());
+    dirty_ = true;
+}
+
+void App::containerMoveSelection(int dx, int dy) {
+    ServerSession* s = fgPtr();
+    if (!s || !s->container.open) return;
+    auto& c = s->container;
+    const int n = static_cast<int>(c.items.size());
+    if (n <= 0) return;
+    const bool grid = splitLeftWidth(width_) >= 45;
+    const int old = c.selected;
+    int sel = std::clamp(c.selected, 0, n - 1);
+    if (grid) {
+        const int col = sel % 9;
+        if (dx != 0) {
+            const int next = sel + dx;
+            if (next >= 0 && next < n && next / 9 == sel / 9) sel = next;
+        } else if (dy != 0) {
+            const int rows = (n + 8) / 9;
+            const int row = std::clamp(sel / 9 + dy, 0, rows - 1);
+            int next = row * 9 + col;
+            while (next >= n && next - 9 >= 0) next -= 9;
+            sel = std::clamp(next, 0, n - 1);
+        }
+    } else if (dy != 0) {
+        sel = std::clamp(sel + dy, 0, n - 1);
+    }
+    if (sel != old) {
+        c.selected = sel;
+        c.detailScroll = 0;
+        dirty_ = true;
+    }
+}
+
+void App::containerClose() {
+    ServerSession* s = fgPtr();
+    if (!s || !s->container.open) return;
+    json j;
+    j["cmd"] = "container_close";
+    j["session"] = s->id;
+    j["windowId"] = s->container.windowId;
+    sendJson(j.dump());
+    dirty_ = true;
+}
+
+void App::containerScrollDetail(int delta) {
+    ServerSession* s = fgPtr();
+    if (!s || !s->container.open) return;
+    const int next = std::clamp(s->container.detailScroll + delta, 0, 200);
+    if (next != s->container.detailScroll) {
+        s->container.detailScroll = next;
+        dirty_ = true;
+    }
 }
 
 // ─────────────────────────── 界面流转 ───────────────────────────
@@ -868,8 +945,10 @@ void App::autoConnect() {
 // ─────────────────────────── 聊天缓冲 ───────────────────────────
 
 void App::addChat(ServerSession& s, const std::string& ansi, const std::string& plain,
-                  int type, const std::string& sender, const std::string& rawJson) {
+                  int type, const std::string& sender, const std::string& rawJson, bool serverMessage) {
     ChatLine line;
+    line.sequence = nextChatSequence_++;
+    line.serverMessage = serverMessage;
     line.ansi = ansi;
     line.plain = plain;
     line.rawJson = rawJson;
@@ -1170,6 +1249,29 @@ void App::applySelectedAccount() {
 
 // ─────────────────────────── 后端事件 ───────────────────────────
 
+static ContainerItem readContainerItem(const json& p) {
+    ContainerItem e;
+    if (!p.is_object()) return e;
+    e.present = true;
+    if (p.contains("id") && p["id"].is_number()) e.id = p["id"].get<int>();
+    if (p.contains("count") && p["count"].is_number()) e.count = p["count"].get<int>();
+    if (p.contains("item") && p["item"].is_string()) e.item = p["item"].get<std::string>();
+    if (p.contains("name") && p["name"].is_string()) e.name = p["name"].get<std::string>();
+    if (p.contains("lore") && p["lore"].is_array()) {
+        for (const auto& line : p["lore"]) {
+            if (line.is_string()) e.lore.push_back(line.get<std::string>());
+            if (e.lore.size() >= 64) break;
+        }
+    }
+    if (p.contains("details") && p["details"].is_array()) {
+        for (const auto& line : p["details"]) {
+            if (line.is_string()) e.details.push_back(line.get<std::string>());
+            if (e.details.size() >= 64) break;
+        }
+    }
+    return e;
+}
+
 void App::onBackendEvent(const std::string& line) {
     // 后端 JSON 里字段类型可能和预期不一致（Go 和 Rust 两个后端各写各的，
     // 比如 gamemode 一个发 int 一个发字符串）。类型不匹配时 nlohmann 会抛异常，
@@ -1344,6 +1446,7 @@ void App::onBackendEventImpl(const std::string& line) {
         if (v == "connecting") {
             s->conn = ConnState::Connecting;
             s->statusText = "正在连接…";
+            clearContainer(*s);
         } else if (v == "login") {
             s->conn = ConnState::Login;
             s->statusText = "已登录，等待进入世界…";
@@ -1362,6 +1465,7 @@ void App::onBackendEventImpl(const std::string& line) {
             s->statusText = "已断开";
             s->latency = -1;
             s->players.clear();
+            clearContainer(*s);
             if (wasConnected) {
                 if (s->conn == ConnState::Playing || s->conn == ConnState::Login ||
                     s->conn == ConnState::Connecting) {
@@ -1415,7 +1519,7 @@ void App::onBackendEventImpl(const std::string& line) {
                 raw.clear();
             }
         }
-        addChat(*s, ansi.empty() ? plain : ansi, plain, t, sender, raw);
+        addChat(*s, ansi.empty() ? plain : ansi, plain, t, sender, raw, true);
         return;
     }
 
@@ -1446,6 +1550,96 @@ void App::onBackendEventImpl(const std::string& line) {
                 s->players.push_back(std::move(e));
             }
         }
+        dirty_ = true;
+        return;
+    }
+
+    if (ev == "container_open") {
+        ContainerState c;
+        c.open = true;
+        c.windowId = j.value("windowId", -1);
+        c.inventoryType = j.value("inventoryType", 0);
+        c.title = j.value("title", std::string(""));
+        c.stateId = j.value("stateId", 0);
+        s->container = std::move(c);
+        s->inputFocused = false;
+        if (s == fgPtr()) {
+            panel_ = Panel::Container;
+            showPlayers_ = false;
+            focus_ = Focus::Left;
+        }
+        dirty_ = true;
+        return;
+    }
+
+    if (ev == "container_items") {
+        const int windowId = j.value("windowId", -1);
+        if (!s->container.open || windowId != s->container.windowId) return;
+        std::vector<ContainerItem> items;
+        if (j.contains("items") && j["items"].is_array()) {
+            items.reserve(std::min<size_t>(j["items"].size(), 512));
+            for (const auto& p : j["items"]) {
+                if (items.size() >= 512) break;
+                items.push_back(readContainerItem(p));
+            }
+        }
+        s->container.items = std::move(items);
+        if (j.contains("stateId") && j["stateId"].is_number())
+            s->container.stateId = j["stateId"].get<int>();
+        if (j.contains("carried")) s->container.carried = readContainerItem(j["carried"]);
+        if (s->container.selected >= static_cast<int>(s->container.items.size()))
+            s->container.selected = std::max(0, static_cast<int>(s->container.items.size()) - 1);
+        s->container.detailScroll = 0;
+        dirty_ = true;
+        return;
+    }
+
+    if (ev == "container_slot") {
+        const int windowId = j.value("windowId", -1);
+        const int slot = j.value("slot", -2);
+        if (!s->container.open || windowId != s->container.windowId) return;
+        if (j.contains("stateId") && j["stateId"].is_number())
+            s->container.stateId = j["stateId"].get<int>();
+        if (slot == -1) {
+            if (j.contains("item")) s->container.carried = readContainerItem(j["item"]);
+        } else if (slot >= 0 && slot < static_cast<int>(s->container.items.size())) {
+            s->container.items[static_cast<size_t>(slot)] = readContainerItem(j["item"]);
+        }
+        dirty_ = true;
+        return;
+    }
+
+    if (ev == "container_cursor") {
+        if (s->container.open && j.contains("carried"))
+            s->container.carried = readContainerItem(j["carried"]);
+        dirty_ = true;
+        return;
+    }
+
+    if (ev == "container_property") {
+        // 熔炉进度等窗口属性：接受该事件，但界面目前不显示进度条。
+        return;
+    }
+
+    if (ev == "container_close") {
+        const int windowId = j.value("windowId", -1);
+        if (s->container.open && (windowId < 0 || windowId == s->container.windowId))
+            clearContainer(*s);
+        dirty_ = true;
+        return;
+    }
+
+    if (ev == "transfer") {
+        const std::string host = j.value("host", std::string(""));
+        const int port = j.value("port", 0);
+        if (!host.empty() && port > 0) {
+            s->host = host;
+            s->port = port;
+            s->statusText = "正在转移到 " + host + ":" + std::to_string(port);
+            addSystem(*s, "服务器要求转移到 " + host + ":" + std::to_string(port) + "，正在重新连接…");
+        }
+        s->players.clear();
+        clearContainer(*s);
         dirty_ = true;
         return;
     }
@@ -1490,6 +1684,7 @@ void App::onBackendEventImpl(const std::string& line) {
         s->conn = ConnState::Disconnected;
         s->statusText = "已被踢出";
         s->wantConnected = false;
+        clearContainer(*s);
         dirty_ = true;
         return;
     }
@@ -2086,6 +2281,10 @@ void App::scheduleCompletion() {
 // ─────────────────────────── 按键：进入点 ───────────────────────────
 
 void App::onKey(const InputEvent& ev) {
+    if (mcpControlled_ && ev.key != Key::Resize) {
+        if (ev.key == Key::F12 && mcpActions_.empty()) mcpActions_.push_back(McpAction::Revoke);
+        return;
+    }
     if (mouseHitsValid_) dirty_ = true;
     mouseHitsValid_ = false;
     if (ev.key != Key::Resize && mouseMenuOpen_) {
@@ -2113,6 +2312,13 @@ void App::onKey(const InputEvent& ev) {
         return;
     }
 
+    if (screen_ == Screen::ServerList && ev.key == Key::Char && (ev.ch == L'm' || ev.ch == L'M')) {
+        focus_ = Focus::Left;
+        screen_ = Screen::McpSettings;
+        dirty_ = true;
+        return;
+    }
+
     // 焦点在右栏
     if (focus_ == Focus::Right) {
         handleRightBarKey(ev);
@@ -2123,6 +2329,7 @@ void App::onKey(const InputEvent& ev) {
         case Screen::ServerEdit: onKeyServerEdit(ev); return;
         case Screen::ServerList: onKeyServerList(ev); return;
         case Screen::AccountList: onKeyAccountList(ev); return;
+        case Screen::McpSettings: onKeyMcpSettings(ev); return;
         case Screen::Chat: onKeyChat(ev); return;
     }
 }
@@ -2474,6 +2681,35 @@ void App::onKeyChat(const InputEvent& ev) {
     }
     ServerSession& s = *sp;
 
+    // 服务端容器打开时是模态面板：只处理选择 / 左右键点击 / 关闭，
+    // 避免 Q、P 等单键聊天快捷键误触。
+    if (panel_ == Panel::Container && s.container.open) {
+        switch (ev.key) {
+            case Key::Up: containerMoveSelection(0, -1); return;
+            case Key::Down: containerMoveSelection(0, 1); return;
+            case Key::Left: containerMoveSelection(-1, 0); return;
+            case Key::Right: containerMoveSelection(1, 0); return;
+            case Key::Enter: containerClick(s.container.selected, 0); return;
+            case Key::PageUp: containerScrollDetail(-4); return;
+            case Key::PageDown: containerScrollDetail(4); return;
+            case Key::Tab:
+                s.inputFocused = true;
+                dirty_ = true;
+                return;
+            case Key::Esc:
+                containerClose();
+                return;
+            case Key::Char: {
+                const wchar_t c = static_cast<wchar_t>(towlower(ev.ch));
+                if (c == L'x') { containerClick(s.container.selected, 1); return; }
+                if (c == L't') { s.inputFocused = true; dirty_ = true; return; }
+                return;
+            }
+            default:
+                return;
+        }
+    }
+
     // 焦点不在输入框：单键快捷键生效
     if (panel_ != Panel::None) {
         switch (ev.key) {
@@ -2564,6 +2800,14 @@ void App::onKeyChatInput(const InputEvent& ev) {
         case Key::Esc:
             // Esc 只负责「脱离输入框焦点」；玩家侧栏不归它管（那是 K 键的事），
             // 否则「退出侧栏」和「脱离输入框」会互相打架。
+            if (s.container.open) {
+                s.completion = Completion{};
+                s.completionApplyOnResponse = false;
+                s.inputFocused = false;
+                if (panel_ != Panel::Container) panel_ = Panel::Container;
+                dirty_ = true;
+                return;
+            }
             if (panel_ != Panel::None) { panel_ = Panel::None; dirty_ = true; return; }
             s.completion = Completion{};
             s.completionApplyOnResponse = false;
@@ -2762,6 +3006,7 @@ void App::confirmPanelSelectionImpl() {
 // ─────────────────────────── 鼠标 ───────────────────────────
 
 void App::onMouse(const InputEvent& ev) {
+    if (mcpControlled_) return;
     if (!ev.isMouse || !mouseHitsValid_ || (!ev.leftUp && !ev.rightUp && !ev.wheel)) return;
     const auto it = std::find_if(mouseHits_.rbegin(), mouseHits_.rend(), [&](const MouseHit& h) {
         return h.contains(ev.mouseX, ev.mouseY);
@@ -2781,7 +3026,10 @@ void App::onMouse(const InputEvent& ev) {
             press(ev.wheel>0 ? Key::Up : Key::Down);
         } else {
             focus_=Focus::Left;
-            if (screen_ == Screen::Chat && panel_ != Panel::PlayerList) {
+            if (screen_ == Screen::Chat && panel_ == Panel::Container &&
+                fgPtr() && fgPtr()->container.open) {
+                containerScrollDetail(ev.wheel > 0 ? -1 : 1);
+            } else if (screen_ == Screen::Chat && panel_ != Panel::PlayerList) {
                 if (auto* s=fgPtr()) scroll(*s, ev.wheel * std::max(1,cfg_.scrollStep));
             } else press(ev.wheel>0 ? Key::Up : Key::Down);
         }
@@ -2794,7 +3042,8 @@ void App::onMouse(const InputEvent& ev) {
         }
         return;
     }
-    if (ev.rightUp && h.action!=MouseAction::EditInput && h.action!=MouseAction::FormField && h.action!=MouseAction::ChatLine) return;
+    if (ev.rightUp && h.action!=MouseAction::EditInput && h.action!=MouseAction::FormField &&
+        h.action!=MouseAction::ChatLine && h.action!=MouseAction::ContainerSlot) return;
     mouseHitsValid_=false;
     dirty_=true;
     switch (h.action) {
@@ -2832,7 +3081,7 @@ void App::onMouse(const InputEvent& ev) {
         case MouseAction::EditInput:
             focus_=Focus::Left;
             if (auto* s=fgPtr(); screen_==Screen::Chat && s) {
-                panel_=Panel::None;
+                panel_ = s->container.open ? Panel::Container : Panel::None;
                 s->inputFocused=true;
                 if (!ev.rightUp) {
                     size_t at=static_cast<size_t>(h.value);
@@ -2849,6 +3098,14 @@ void App::onMouse(const InputEvent& ev) {
                 }
             }
             if (ev.rightUp) press(Key::CtrlV);
+            break;
+        case MouseAction::ContainerSlot:
+            focus_ = Focus::Left;
+            if (auto* s = fgPtr(); screen_ == Screen::Chat && s && s->container.open) {
+                panel_ = Panel::Container;
+                s->inputFocused = false;
+                containerClick(h.value, ev.rightUp ? 1 : 0);
+            }
             break;
         case MouseAction::Player:
             focus_=Focus::Left;
@@ -3044,6 +3301,12 @@ const std::vector<PlayerEntry>& App::players() const {
     static const std::vector<PlayerEntry> empty;
     const ServerSession* s = fgPtr();
     return s ? s->players : empty;
+}
+
+const ContainerState& App::container() const {
+    static const ContainerState empty;
+    const ServerSession* s = fgPtr();
+    return s ? s->container : empty;
 }
 
 const std::string& App::input() const {

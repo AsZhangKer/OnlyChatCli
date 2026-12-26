@@ -14,7 +14,9 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	mcnet "github.com/Tnze/go-mc/net"
@@ -50,6 +52,18 @@ func emitSession(session string, v map[string]any) {
 
 var manager = NewManager()
 
+// watchParent 监视启动它的前端进程句柄；前端被强制结束（任务管理器、
+// 关闭控制台窗口等）时后端自行退出，避免残留后台进程。
+func watchParent(pid uint32) {
+	h, err := syscall.OpenProcess(syscall.SYNCHRONIZE, false, pid)
+	if err != nil {
+		return
+	}
+	defer syscall.CloseHandle(h)
+	_, _ = syscall.WaitForSingleObject(h, 0xFFFFFFFF)
+	os.Exit(0)
+}
+
 func main() {
 	// 给 Go 的堆设一个软上限：GC 会更积极地把内存还给系统，
 	// 代价是少量 CPU，换来的常驻内存能压到 30MB 上下。
@@ -63,6 +77,16 @@ func main() {
 	logf("info", "init", "go bridge starting version=%s go=%s os=%s arch=%s",
 		version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
 	logf("info", "init", "cwd=%s appdata=%s", mustCwd(), os.Getenv("APPDATA"))
+
+	// 前端用 --parent-pid 传入自己的 PID（老调用方没有该参数则只靠 stdin EOF）。
+	for i := 1; i+1 < len(os.Args); i++ {
+		if os.Args[i] == "--parent-pid" {
+			if n, err := strconv.Atoi(os.Args[i+1]); err == nil && n > 0 {
+				go watchParent(uint32(n))
+			}
+			break
+		}
+	}
 
 	// 握手：告诉前端后端就绪
 	emit(map[string]any{
@@ -120,6 +144,10 @@ func dispatch(cmd map[string]any) {
 		manager.Disconnect(session)
 	case "players":
 		manager.PushPlayers(session)
+	case "container_click":
+		manager.ContainerClick(session, cmd)
+	case "container_close":
+		manager.ContainerClose(session, cmd)
 	case "ping":
 		go doPing(cmd)
 	case "login":

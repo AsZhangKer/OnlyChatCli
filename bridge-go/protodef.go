@@ -38,6 +38,7 @@ type pdPhase struct {
 type ProtoDef struct {
 	Version  string
 	Protocol int32
+	Data     string // mcgen/data 与 mcgen/items 共用的数据名
 	types    map[string]any
 	phases   map[string]map[string]*pdPhase // phase -> toClient/toServer -> 定义
 }
@@ -419,7 +420,15 @@ func (pd *ProtoDef) decodeValue(t any, r *pdReader, scope *pdScope, pp *pdPhase)
 				}
 				count = int(toInt64(cv))
 			} else if c, ok := spec["count"]; ok {
-				count = int(toInt64(c))
+				// count 可以是字面量，也可以是容器里前面字段的名字（1.20.5+ 的
+				// Slot: addedComponentCount / removedComponentCount）。
+				if name, ok := c.(string); ok {
+					if v, found := scope.lookup(name); found {
+						count = int(toInt64(v))
+					}
+				} else {
+					count = int(toInt64(c))
+				}
 			}
 			if count < 0 || count > 1<<16 {
 				return nil, fmt.Errorf("bad array count %d", count)
@@ -571,7 +580,13 @@ func (pd *ProtoDef) decodeValue(t any, r *pdReader, scope *pdScope, pp *pdPhase)
 			}
 			n := 0
 			if c, ok := spec["count"]; ok {
-				n = int(toInt64(c))
+				if name, ok := c.(string); ok {
+					if v, found := scope.lookup(name); found {
+						n = int(toInt64(v))
+					}
+				} else {
+					n = int(toInt64(c))
+				}
 			} else if ct, ok := spec["countType"]; ok {
 				cv, err := pd.decodeValue(ct, r, scope, pp)
 				if err != nil {
