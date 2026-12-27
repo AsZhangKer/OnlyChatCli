@@ -288,6 +288,14 @@ void App::enterAccountList() {
     dirty_ = true;
 }
 
+void App::enterSettings() {
+    screen_ = Screen::Settings;
+    panel_ = Panel::None;
+    focus_ = Focus::Left;
+    settingsSel_ = 0;
+    dirty_ = true;
+}
+
 // ─────────────────────────── 会话 ───────────────────────────
 
 ServerSession* App::fgPtr() {
@@ -2408,8 +2416,13 @@ void App::onKey(const InputEvent& ev) {
         return;
     }
 
+    if (screen_ == Screen::ServerList && ev.key == Key::Char && (ev.ch == L'i' || ev.ch == L'I')) {
+        enterSettings();
+        return;
+    }
     if (screen_ == Screen::ServerList && ev.key == Key::Char && (ev.ch == L'm' || ev.ch == L'M')) {
         focus_ = Focus::Left;
+        mcpReturn_ = Screen::ServerList;
         screen_ = Screen::McpSettings;
         dirty_ = true;
         return;
@@ -2425,6 +2438,7 @@ void App::onKey(const InputEvent& ev) {
         case Screen::ServerEdit: onKeyServerEdit(ev); return;
         case Screen::ServerList: onKeyServerList(ev); return;
         case Screen::AccountList: onKeyAccountList(ev); return;
+        case Screen::Settings: onKeySettings(ev); return;
         case Screen::McpSettings: onKeyMcpSettings(ev); return;
         case Screen::Chat: onKeyChat(ev); return;
     }
@@ -2587,6 +2601,44 @@ void App::onKeyServerList(const InputEvent& ev) {
             if (c == L'f') { focus_ = Focus::Right; rightSel_ = 0; dirty_ = true; return; }
             return;
         }
+        default:
+            return;
+    }
+}
+
+// ─────────────────────────── 按键：设置 ───────────────────────────
+
+void App::onKeySettings(const InputEvent& ev) {
+    auto activate = [&]() {
+        if (settingsSel_ == 0) {
+            mcpReturn_ = Screen::Settings;
+            screen_ = Screen::McpSettings;
+            focus_ = Focus::Left;
+            dirty_ = true;
+        } else {
+            cfg_.nfFont = !cfg_.nfFont;
+            saveCfg();
+            dirty_ = true;
+        }
+    };
+    switch (ev.key) {
+        case Key::Esc:
+            enterServerList();
+            return;
+        case Key::Up:
+            settingsSel_ = (settingsSel_ + 1) % 2;
+            dirty_ = true;
+            return;
+        case Key::Down:
+            settingsSel_ = (settingsSel_ + 1) % 2;
+            dirty_ = true;
+            return;
+        case Key::Enter:
+            activate();
+            return;
+        case Key::Char:
+            if (ev.ch == L' ') activate();
+            return;
         default:
             return;
     }

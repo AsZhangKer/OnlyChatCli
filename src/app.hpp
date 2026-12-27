@@ -49,6 +49,7 @@ enum class Screen {
     ServerList,   // 服务器列表
     ServerEdit,   // 服务器表单
     AccountList,  // 账户管理
+    Settings,     // 设置（MCP / NF 字体）
     McpSettings,  // Agent 接入
     Chat          // 聊天
 };
@@ -311,6 +312,8 @@ public:
     bool mcpAttached() const { return mcpAttached_; }
     bool mcpControlled() const { return mcpControlled_; }
     const std::string& mcpNotice() const { return mcpNotice_; }
+    bool nfFont() const { return cfg_.nfFont; }
+    int settingsSel() const { return settingsSel_; }
     std::string mcpOperate(const std::string& name, const std::string& arguments);
 
     // ── 渲染访问器 ──
@@ -428,6 +431,7 @@ private:
     // ── 界面流转 ──
     void enterServerList();
     void enterAccountList();
+    void enterSettings();
     /// 从聊天界面退出（disconnect = 是否断开连接）
     void leaveChat(bool disconnect);
     void requestLeaveForm();
@@ -464,6 +468,7 @@ private:
     void onKeyMcpSettings(const InputEvent& ev);
     void onKeyServerEdit(const InputEvent& ev);
     void onKeyAccountList(const InputEvent& ev);
+    void onKeySettings(const InputEvent& ev);
     void onKeyChat(const InputEvent& ev);
     void onKeyChatInput(const InputEvent& ev);
 
@@ -552,6 +557,8 @@ private:
     ServerForm form_;
     bool showPlayers_ = false;
     bool showBossbars_ = false;
+    int settingsSel_ = 0;
+    Screen mcpReturn_ = Screen::ServerList;
     int width_ = 100;
     int height_ = 30;
     bool quit_ = false;

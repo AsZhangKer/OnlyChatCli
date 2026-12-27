@@ -31,7 +31,17 @@ void App::setMcpState(bool enabled, bool attached, bool controlled, const std::s
 }
 
 void App::onKeyMcpSettings(const InputEvent& ev) {
-    if (ev.key == Key::Esc) { enterServerList(); return; }
+    if (ev.key == Key::Esc) {
+        if (mcpReturn_ == Screen::Settings) {
+            screen_ = Screen::Settings;
+            panel_ = Panel::None;
+            focus_ = Focus::Left;
+            dirty_ = true;
+        } else {
+            enterServerList();
+        }
+        return;
+    }
     if (ev.key == Key::Enter && mcpActions_.empty()) mcpActions_.push_back(McpAction::Toggle);
     if (ev.key == Key::Char && (ev.ch == L'c' || ev.ch == L'C') && mcpEnabled_ && mcpActions_.size() < 2)
         mcpActions_.push_back(McpAction::Copy);

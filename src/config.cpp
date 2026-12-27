@@ -158,6 +158,7 @@ Config loadConfig() {
         cfg.lastServer = j.value("lastServer", "");
         cfg.scrollStep = j.value("scrollStep", 1);
         cfg.showPlayerList = j.value("showPlayerList", false);
+        cfg.nfFont = j.value("nfFont", false);
     } catch (...) {
         // 配置损坏时不让程序崩，退回默认值
         cfg = Config{};
@@ -188,6 +189,7 @@ bool saveConfig(const Config& cfg) {
     j["lastServer"] = cfg.lastServer;
     j["scrollStep"] = cfg.scrollStep;
     j["showPlayerList"] = cfg.showPlayerList;
+    j["nfFont"] = cfg.nfFont;
 
     const std::string text = j.dump(2);
     const std::wstring path = configFilePathW();

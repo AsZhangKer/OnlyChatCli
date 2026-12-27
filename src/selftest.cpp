@@ -581,5 +581,44 @@ int main() {
     }
     std::cout << "TAB list, scoreboard (empty/rows), bossbar pinned top, footer wrap: "
               << (hudOK ? "PASS" : "FAIL") << std::endl;
-    return settingsOK && copyOK && lockOK && unlockOK && containerOK && hudOK ? 0 : 1;
+
+    // 设置界面：主页 I 进入，MCP / NF 字体两项，上下键 + Enter/Space
+    mist::App setApp(bridge);
+    setApp.setSize(W, H);
+    setApp.startup();
+    typeChar(setApp, L'i');
+    const auto settingsText = plainize(mist::tui::render(setApp, W, H));
+    const bool settingsOpen = setApp.screen() == mist::Screen::Settings &&
+        setApp.settingsSel() == 0 && settingsText.find("MCP") != std::string::npos &&
+        settingsText.find("NF字体") != std::string::npos && settingsText.find("关") != std::string::npos;
+    press(setApp, mist::Key::Down);
+    const bool settingsDown = setApp.settingsSel() == 1;
+    typeChar(setApp, L' ');
+    const auto nfRender = mist::tui::render(setApp, W, H);
+    const bool nfOn = settingsDown && setApp.nfFont() &&
+        nfRender.find("\xEF\x80\x93") != std::string::npos &&
+        nfRender.find("\xEF\x84\xA0") != std::string::npos &&
+        mist::loadConfig().nfFont;
+    press(setApp, mist::Key::Up);
+    press(setApp, mist::Key::Enter);
+    const bool mcpFromSettings = setApp.screen() == mist::Screen::McpSettings;
+    press(setApp, mist::Key::Esc);
+    const bool mcpBackToSettings = setApp.screen() == mist::Screen::Settings;
+    press(setApp, mist::Key::Esc);
+    const bool backHome = setApp.screen() == mist::Screen::ServerList;
+    typeChar(setApp, L'i');
+    press(setApp, mist::Key::Down);
+    press(setApp, mist::Key::Enter);
+    const bool nfOffSaved = !setApp.nfFont() && !mist::loadConfig().nfFont;
+    const bool settingsPageOK = settingsOpen && nfOn && mcpFromSettings && mcpBackToSettings &&
+        backHome && nfOffSaved;
+    if (!settingsPageOK) {
+        std::cout << "  settings detail: open=" << settingsOpen << " nfOn=" << nfOn
+                  << " mcpFrom=" << mcpFromSettings << " backSettings=" << mcpBackToSettings
+                  << " home=" << backHome << " nfOff=" << nfOffSaved << std::endl;
+        std::cout << "  settingsText=[" << settingsText.substr(0, 240) << "]\n";
+    }
+    std::cout << "settings page (I, MCP, NF font, Up/Down, Enter/Space): "
+              << (settingsPageOK ? "PASS" : "FAIL") << std::endl;
+    return settingsOK && copyOK && lockOK && unlockOK && containerOK && hudOK && settingsPageOK ? 0 : 1;
 }

@@ -64,7 +64,7 @@ inline std::vector<Control> controlsFor(const App& app) {
     }
     switch (app.screen()) {
     case Screen::ServerList:
-        return {key("连接",Key::Enter),key("MCP",Key::Char,L'm'),key("添加",Key::Char,L'a'),key("账户",Key::Char,L'c'),
+        return {key("连接",Key::Enter),key("设置",Key::Char,L'i'),key("MCP",Key::Char,L'm'),key("添加",Key::Char,L'a'),key("账户",Key::Char,L'c'),
                 key("编辑",Key::Char,L'e'),key("删除",Key::Char,L'd'),key("刷新",Key::Char,L'r'),
                 key("后台",Key::Char,L'f'),key("退出",Key::Char,L'q'),key("上项",Key::Up),key("下项",Key::Down)};
     case Screen::ServerEdit: {
@@ -79,6 +79,9 @@ inline std::vector<Control> controlsFor(const App& app) {
         return {key("使用",Key::Enter),key("添加离线",Key::Char,L'a'),key("添加正版",Key::Char,L'm'),key("编辑 / 重登",Key::Char,L'e'),
                 key("删除",Key::Char,L'd'),key("返回",Key::Esc),key("后台",Key::Char,L'f'),key("退出",Key::Char,L'q'),
                 key("上项",Key::Up),key("下项",Key::Down)};
+    case Screen::Settings:
+        return {key("选择",Key::Enter),key("空格",Key::Char,L' '),key("上项",Key::Up),key("下项",Key::Down),
+                key("返回",Key::Esc),key("退出程序",Key::CtrlC)};
     case Screen::McpSettings:
         if (app.mcpEnabled()) return {key("复制配置",Key::Char,L'c'),key("关闭 MCP",Key::Enter),key("返回",Key::Esc)};
         return {key("启用 MCP",Key::Enter),key("返回",Key::Esc)};
@@ -122,9 +125,10 @@ inline std::vector<Control> bottomControlsFor(const App& app) {
     }
     switch (app.screen()) {
     case Screen::ServerList:
-        return {key("连接",Key::Enter),key("MCP",Key::Char,L'm'),key("添加",Key::Char,L'a'),
-                key("账户",Key::Char,L'c'),key("编辑",Key::Char,L'e'),key("删除",Key::Char,L'd'),
-                key("刷新",Key::Char,L'r'),key("后台",Key::Char,L'f'),key("退出",Key::Char,L'q')};
+        return {key("连接",Key::Enter),key("设置",Key::Char,L'i'),key("MCP",Key::Char,L'm'),
+                key("添加",Key::Char,L'a'),key("账户",Key::Char,L'c'),key("编辑",Key::Char,L'e'),
+                key("删除",Key::Char,L'd'),key("刷新",Key::Char,L'r'),key("后台",Key::Char,L'f'),
+                key("退出",Key::Char,L'q')};
     case Screen::ServerEdit: {
         std::vector<Control> v={key("保存",Key::Enter),key("取消",Key::F6),
                                 key("下字段",Key::Tab),key("上字段",Key::BackTab)};
@@ -140,6 +144,8 @@ inline std::vector<Control> bottomControlsFor(const App& app) {
         return {key("使用",Key::Enter),key("添加离线",Key::Char,L'a'),key("添加正版",Key::Char,L'm'),
                 key("编辑 / 重登",Key::Char,L'e'),key("删除",Key::Char,L'd'),key("返回",Key::Esc),
                 key("后台",Key::Char,L'f'),key("退出",Key::Char,L'q')};
+    case Screen::Settings:
+        return {key("进入/切换",Key::Enter),key("空格",Key::Char,L' '),key("返回",Key::Esc)};
     case Screen::McpSettings:
         if (app.mcpEnabled()) return {key("复制配置",Key::Char,L'c'),key("关闭 MCP",Key::Enter),key("返回",Key::Esc)};
         return {key("启用 MCP",Key::Enter),key("返回",Key::Esc)};

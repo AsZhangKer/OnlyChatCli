@@ -39,6 +39,30 @@ inline const char* kSel = "\x1b[48;5;238m\x1b[97m";     // 选中项
 inline const char* kPanel = "\x1b[48;5;236m";           // 面板背景
 inline const char* kRightBg = "\x1b[48;5;234m";         // 右栏背景
 
+// ── NF（Nerd Font）图标 ─────────────────────────────────────
+// 只在设置里打开 NF 字体后使用；全部是 BMP 私有区单列宽字符。
+namespace nf {
+inline constexpr const char* terminal = "\xEF\x84\xA0"; // nf-fa-terminal U+F120
+inline constexpr const char* server   = "\xEF\x88\xB3"; // nf-fa-server U+F233
+inline constexpr const char* users    = "\xEF\x83\x80"; // nf-fa-users U+F0C0
+inline constexpr const char* cog      = "\xEF\x80\x93"; // nf-fa-cog U+F013
+inline constexpr const char* plug     = "\xEF\x87\xA6"; // nf-fa-plug U+F1E6
+inline constexpr const char* font     = "\xEF\x80\xB1"; // nf-fa-font U+F031
+inline constexpr const char* cube     = "\xEF\x86\xB2"; // nf-fa-cube U+F1B2
+inline constexpr const char* info     = "\xEF\x81\x9A"; // nf-fa-info_circle U+F05A
+inline constexpr const char* heart    = "\xEF\x80\x84"; // nf-fa-heart U+F004
+inline constexpr const char* food     = "\xEF\x83\xB5"; // nf-fa-cutlery U+F0F5
+inline constexpr const char* wifi     = "\xEF\x87\xAB"; // nf-fa-wifi U+F1EB
+inline constexpr const char* chevron  = "\xEF\x84\x85"; // nf-fa-angle_right U+F105
+
+inline std::string icon(const App& app, const char* glyph) {
+    return app.nfFont() ? std::string(glyph) : std::string();
+}
+inline std::string prefixed(const App& app, const char* glyph, const std::string& text) {
+    return app.nfFont() ? std::string(glyph) + " " + text : text;
+}
+} // namespace nf
+
 // 把字符串右侧补空格到指定显示宽度
 inline std::string padRight(const std::string& s, size_t width) {
     const size_t w = display_width(s);
@@ -166,7 +190,8 @@ inline std::string normalizeMcText(const std::string& in) {
 
 // ── 状态栏（左栏第一行）───────────────────────────────────────
 inline std::string buildStatusBar(const App& app, int width) {
-    std::string left = std::string(kBar) + " Mistcraft" + kReset + kBar;
+    std::string left = std::string(kBar) + " " + nf::icon(app, nf::terminal) +
+                       (app.nfFont() ? " Mistcraft" : "Mistcraft") + kReset + kBar;
 
     auto sep = [&]() { left += std::string(kDim) + "|" + kReset + kBar; };
 
@@ -198,7 +223,8 @@ inline std::string buildStatusBar(const App& app, int width) {
     if (cs == ConnState::Playing && app.fg()) {
         if (app.latency() >= 0) {
             sep();
-            left += " " + std::to_string(app.latency()) + "ms ";
+            left += " " + nf::icon(app, nf::wifi) + (app.nfFont() ? " " : "") +
+                    std::to_string(app.latency()) + "ms ";
         }
         if (!app.gameMode().empty()) {
             sep();
@@ -209,10 +235,15 @@ inline std::string buildStatusBar(const App& app, int width) {
         sep();
         left += buf;
         {
-            char hb[48];
-            std::snprintf(hb, sizeof(hb), " HP%d FD%d ", app.health(), app.food());
             sep();
-            left += hb;
+            if (app.nfFont()) {
+                left += " " + std::string(nf::heart) + " HP" + std::to_string(app.health()) +
+                        " " + nf::food + " FD" + std::to_string(app.food()) + " ";
+            } else {
+                char hb[48];
+                std::snprintf(hb, sizeof(hb), " HP%d FD%d ", app.health(), app.food());
+                left += hb;
+            }
         }
         if (app.serverTps() > 0) {
             char tb[32];
@@ -221,7 +252,8 @@ inline std::string buildStatusBar(const App& app, int width) {
             left += tb;
         }
         sep();
-        left += " " + std::to_string(app.players().size()) + "人 ";
+        left += " " + nf::icon(app, nf::users) + (app.nfFont() ? " " : "") +
+                std::to_string(app.players().size()) + "人 ";
     }
 
     left += kReset;
@@ -237,6 +269,7 @@ inline std::string buildStatusBar(const App& app, int width) {
             case Screen::ServerList: right = " 服务器列表 "; break;
             case Screen::ServerEdit: right = " 编辑服务器 "; break;
             case Screen::AccountList: right = " 账户 "; break;
+            case Screen::Settings: right = " 设置 "; break;
             case Screen::McpSettings: right = " MCP 设置 "; break;
             case Screen::Chat: right = " 服务器列表 "; break;
         }
@@ -262,7 +295,9 @@ inline std::vector<std::string> buildPlayerPanel(const App& app, int panelW, int
     std::vector<std::string> lines;
     const size_t w = static_cast<size_t>(panelW);
 
-    std::string title = " 玩家 (" + std::to_string(app.players().size()) + ") ";
+    std::string title = app.nfFont()
+                            ? " " + std::string(nf::users) + " 玩家 (" + std::to_string(app.players().size()) + ") "
+                            : " 玩家 (" + std::to_string(app.players().size()) + ") ";
     lines.push_back(fitTo(std::string(kPanel) + kAccent + title + kReset, w));
 
     int shown = 0;
@@ -409,7 +444,9 @@ inline std::vector<std::string> buildContainerPanel(const App& app, int width, i
     const int invStart = containerSlots;
     const int sel = std::clamp(c.selected, 0, std::max(0, total - 1));
 
-    std::string title = " 容器: " + (c.title.empty() ? std::string("菜单") : c.title);
+    std::string title = app.nfFont()
+                            ? " " + std::string(nf::cube) + " 容器: " + (c.title.empty() ? std::string("菜单") : c.title)
+                            : " 容器: " + (c.title.empty() ? std::string("菜单") : c.title);
     title += "  [" + std::to_string(sel + 1) + "/" + std::to_string(std::max(1, total)) + "]";
     lines.push_back(fullLine(std::string(kAccent) + title + kReset + kPanel));
 
@@ -753,7 +790,7 @@ inline std::vector<std::string> buildBossbarLines(const App& app, int width) {
 }
 
 // ── 帮助面板 ─────────────────────────────────────────────────
-inline std::vector<std::string> buildHelpPanel(int width, int height) {
+inline std::vector<std::string> buildHelpPanel(const App& app, int width, int height) {
     std::vector<std::string> lines;
     const std::vector<std::pair<std::string, std::string>> items = {
         {"Esc", "脱离聊天框焦点，之后单键快捷键才生效"},
@@ -799,7 +836,8 @@ inline std::vector<std::string> buildHelpPanel(int width, int height) {
         {"", ""},
         {"服务器指令", "直接以 / 开头，例如 /list /help /spawn"}};
 
-    lines.push_back(fitTo(std::string(kPanel) + kAccent + " 帮助 —— 按 H 或 Esc 关闭 " + kReset,
+    lines.push_back(fitTo(std::string(kPanel) + kAccent +
+                              nf::prefixed(app, nf::info, "帮助 —— 按 H 或 Esc 关闭 ") + kReset,
                          static_cast<size_t>(width)));
     for (const auto& [k, v] : items) {
         if (static_cast<int>(lines.size()) >= height - 1) break;
@@ -832,10 +870,7 @@ inline std::string buildInputLine(const App& app, int width, size_t* inputStart 
     const size_t cursor = app.cursor();
     const bool focused = app.inputFocused();
 
-    const char* prompt = "> ";
-    if (app.connState() == ConnState::Idle || app.connState() == ConnState::Disconnected) {
-        prompt = "> ";
-    }
+    const std::string prompt = app.nfFont() ? std::string(nf::chevron) + " " : std::string("> ");
     const size_t promptW = display_width(prompt);
     const size_t avail = (width > static_cast<int>(promptW + 1))
                              ? static_cast<size_t>(width) - promptW
@@ -936,7 +971,8 @@ inline std::vector<std::string> renderServerList(const App& app, int width, int 
     lines.push_back(buildStatusBar(app, width));
 
     {
-        std::string t = std::string(kPanel) + kAccent + "  服务器列表";
+        std::string t = std::string(kPanel) + kAccent + "  " +
+                        nf::prefixed(app, nf::server, "服务器列表");
         const std::string r = "共 " + std::to_string(app.config().servers.size()) + " 个  ";
         const size_t lw = display_width(t);
         const size_t rw = display_width(r);
@@ -1146,7 +1182,8 @@ inline std::vector<std::string> renderAccountList(const App& app, int width, int
 
     lines.push_back(buildStatusBar(app, width));
     {
-        std::string t = std::string(kPanel) + kAccent + "  账户";
+        std::string t = std::string(kPanel) + kAccent + "  " +
+                        nf::prefixed(app, nf::users, "账户");
         const std::string r = "共 " + std::to_string(app.config().accounts.size()) + " 个  ";
         const size_t lw = display_width(t);
         const size_t rw = display_width(r);
@@ -1315,7 +1352,7 @@ inline std::vector<std::string> renderChat(const App& app, int width, int height
     if (panelW > 0) playerLines = buildPlayerPanel(app, panelW, contentH,hits,chatW,bossH);
 
     std::vector<std::string> helpLines;
-    if (app.showHelp()) helpLines = buildHelpPanel(chatW, contentH);
+    if (app.showHelp()) helpLines = buildHelpPanel(app, chatW, contentH);
 
     std::vector<std::string> modalLines;
     if (app.panel() == Panel::PlayerList) {
@@ -1579,7 +1616,7 @@ inline std::vector<std::string> renderMcpSettings(const App& app, int width, int
         if (static_cast<int>(lines.size()) < height)
             lines.push_back(fitTo(line, static_cast<size_t>(width)) + kReset);
     };
-    add(std::string(kBar) + " MCP 设置");
+    add(std::string(kBar) + " " + nf::prefixed(app, nf::plug, "MCP 设置"));
     add("");
     const char* state = app.mcpControlled() ? "AI 已接管" : app.mcpAttached() ? "Agent 已连接" :
                         app.mcpEnabled() ? "等待 Agent 连接" : "已关闭";
@@ -1596,6 +1633,50 @@ inline std::vector<std::string> renderMcpSettings(const App& app, int width, int
     add("  只读查询不会锁定；接管时底栏显示橙色。");
     add("  接管期间按 F12 关闭 MCP，立即收回键鼠。");
     add("  旧配置会在关闭 MCP 或退出后失效。");
+    return lines;
+}
+
+// ── 设置界面（主页按 I 进入）──────────────────────────────────
+inline std::vector<std::string> renderSettings(const App& app, int width, int height) {
+    const size_t w = static_cast<size_t>(std::max(40, width));
+    std::vector<std::string> lines;
+    auto pad = [&](const std::string& s) -> std::string {
+        std::string t = s;
+        const size_t cur = display_width(t);
+        if (cur < w) t += std::string(w - cur, ' ');
+        return t + kReset;
+    };
+    lines.push_back(buildStatusBar(app, width));
+    lines.push_back(pad(std::string(kPanel) + kAccent + "  " +
+                        nf::prefixed(app, nf::cog, "设置") + kReset));
+    lines.push_back(pad(std::string(kDim) + std::string(w, '-') + kReset));
+    lines.push_back(pad(std::string(kPanel) + kDim + "   ↑ / ↓ 选择   Enter / Space 进入或切换   Esc 返回" + kReset));
+    lines.push_back(pad(std::string(kPanel) + kReset));
+
+    const char* mcpState = app.mcpControlled() ? "AI 已接管" :
+                           app.mcpAttached() ? "Agent 已连接" :
+                           app.mcpEnabled() ? "等待 Agent 连接" : "已关闭";
+    auto item = [&](int idx, const char* glyph, const std::string& label,
+                    const std::string& value, const std::string& desc) {
+        const bool sel = app.settingsSel() == idx;
+        const std::string rowBg = sel ? std::string(kSel) : std::string(kPanel);
+        std::string l1 = std::string(sel ? "  > " : "    ") + rowBg;
+        if (app.nfFont()) l1 += std::string(glyph) + " ";
+        l1 += label;
+        const size_t used = display_width(l1);
+        const size_t vw = display_width(value);
+        if (used + vw + 2 < w) l1 += std::string(w - used - vw - 2, ' ') + value + " ";
+        else l1 += "  " + value + " ";
+        lines.push_back(pad(l1 + kReset));
+        lines.push_back(pad("      " + rowBg + kDim + desc + kReset));
+    };
+    item(0, nf::plug, "MCP", mcpState, "Agent 接入设置：启用、复制配置（进入 MCP 设置页）");
+    item(1, nf::font, "NF字体", app.nfFont() ? "开" : "关",
+         "Nerd Font 图标与符号（打开后整体界面使用 NF 字符）");
+
+    while (static_cast<int>(lines.size()) < height)
+        lines.push_back(pad(std::string(kPanel) + kReset));
+    if (static_cast<int>(lines.size()) > height) lines.resize(static_cast<size_t>(height));
     return lines;
 }
 
@@ -1656,6 +1737,7 @@ inline std::string render(const App& app, int width, int height,
         case Screen::ServerList: left = renderServerList(app, leftW, bodyH,hits); break;
         case Screen::ServerEdit: left = renderServerEdit(app, leftW, bodyH,hits); break;
         case Screen::AccountList: left = renderAccountList(app, leftW, bodyH,hits); break;
+        case Screen::Settings: left = renderSettings(app, leftW, bodyH); break;
         case Screen::McpSettings: left = renderMcpSettings(app, leftW, bodyH); break;
         case Screen::Chat: left = renderChat(app, leftW, bodyH, chatLineMap,hits); break;
     }

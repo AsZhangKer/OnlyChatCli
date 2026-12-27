@@ -32,6 +32,7 @@ struct Config {
     std::string lastServer;
     int scrollStep = 1;         // 滚轮每格滚动行数
     bool showPlayerList = false;
+    bool nfFont = false;        // NF（Nerd Font）图标/符号模式
 };
 
 // 配置文件绝对路径（目录不存在时自动创建）
