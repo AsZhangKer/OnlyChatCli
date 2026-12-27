@@ -22,8 +22,8 @@ import (
 // 第二次连接就不用再走设备码。
 
 const (
-	msaClientID = "YOUR_CLIENT_ID"
-	msaScope    = "XboxLive.signin offline_access"
+	msaClientIDEnv = "MISTCRAFT_CLIENT_ID"
+	msaScope       = "XboxLive.signin offline_access"
 
 	urlDeviceCode = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode"
 	urlToken      = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token"
@@ -32,6 +32,23 @@ const (
 	urlMCLogin    = "https://api.minecraftservices.com/authentication/login_with_xbox"
 	urlMCProfile  = "https://api.minecraftservices.com/minecraft/profile"
 )
+
+// msaClientIDBuiltin 在源码中为空，正式版构建时由 build.bat 通过
+// -ldflags "-X main.msaClientIDBuiltin=..." 从本机环境注入，不提交到仓库。
+var msaClientIDBuiltin = ""
+
+// msaClientID 优先读取运行环境；没有环境变量时使用发行版构建时注入的值。
+// 本地开发可设置 MISTCRAFT_CLIENT_ID，或由前端从 config.json 的 msaClientId 注入。
+func msaClientID() string {
+	if v := strings.TrimSpace(os.Getenv(msaClientIDEnv)); v != "" {
+		return v
+	}
+	return strings.TrimSpace(msaClientIDBuiltin)
+}
+
+func missingClientIDErr() error {
+	return errors.New("未配置微软 Client ID：请设置环境变量 MISTCRAFT_CLIENT_ID，或在本地 config.json 中填写 msaClientId")
+}
 
 var httpc = &http.Client{Timeout: 40 * time.Second}
 
@@ -145,7 +162,11 @@ type deviceCodeResp struct {
 
 // requestDeviceCode 申请设备码，并把 user_code 通过 msa_code 事件推给前端。
 func requestDeviceCode(sessionID string) (*deviceCodeResp, error) {
-	form := "client_id=" + msaClientID + "&scope=" + strings.ReplaceAll(msaScope, " ", "%20")
+	clientID := msaClientID()
+	if clientID == "" {
+		return nil, missingClientIDErr()
+	}
+	form := "client_id=" + clientID + "&scope=" + strings.ReplaceAll(msaScope, " ", "%20")
 	req, err := http.NewRequest("POST", urlDeviceCode, strings.NewReader(form))
 	if err != nil {
 		return nil, err
@@ -191,8 +212,12 @@ func pollDeviceToken(dc *deviceCodeResp) (*azMSAData, error) {
 	for time.Now().Before(deadline) {
 		time.Sleep(time.Duration(dc.Interval) * time.Second)
 
+		clientID := msaClientID()
+		if clientID == "" {
+			return nil, missingClientIDErr()
+		}
 		form := "grant_type=urn:ietf:params:oauth:grant-type:device_code" +
-			"&client_id=" + msaClientID +
+			"&client_id=" + clientID +
 			"&device_code=" + dc.DeviceCode
 		req, e := http.NewRequest("POST", urlToken, strings.NewReader(form))
 		if e != nil {
@@ -261,7 +286,11 @@ func pollDeviceToken(dc *deviceCodeResp) (*azMSAData, error) {
 
 // refreshMSAToken 用 refresh_token 换新 access_token
 func refreshMSAToken(refreshToken string) (*azMSAData, error) {
-	form := "grant_type=refresh_token&client_id=" + msaClientID +
+	clientID := msaClientID()
+	if clientID == "" {
+		return nil, missingClientIDErr()
+	}
+	form := "grant_type=refresh_token&client_id=" + clientID +
 		"&refresh_token=" + refreshToken + "&scope=" + strings.ReplaceAll(msaScope, " ", "%20")
 	req, e := http.NewRequest("POST", urlToken, strings.NewReader(form))
 	if e != nil {
@@ -413,6 +442,9 @@ func microsoftAuth(cacheKey, hint string) (token, name, uuid string, err error) 
 }
 
 func microsoftAuthForSession(sessionID, cacheKey, hint string) (token, name, uuid string, err error) {
+	if msaClientID() == "" {
+		return "", "", "", missingClientIDErr()
+	}
 	key := cacheKey
 	if key == "" {
 		key = hint

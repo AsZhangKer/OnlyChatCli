@@ -80,6 +80,16 @@ std::string wideToUtf8(const std::wstring& w) {
     return out;
 }
 
+std::wstring utf8ToWide(const std::string& s) {
+    if (s.empty()) return {};
+    const int need = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
+                                         nullptr, 0);
+    if (need <= 0) return {};
+    std::wstring out(static_cast<size_t>(need), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), need);
+    return out;
+}
+
 std::wstring configFilePathW() {
     return dataDirW() + L"\\config.json";
 }
@@ -161,6 +171,7 @@ Config loadConfig() {
         if (cfg.scrollStep > 8) cfg.scrollStep = 8;
         cfg.showPlayerList = j.value("showPlayerList", false);
         cfg.nfFont = j.value("nfFont", false);
+        cfg.msaClientId = j.value("msaClientId", "");
     } catch (...) {
         // 配置损坏时不让程序崩，退回默认值
         cfg = Config{};
@@ -195,6 +206,7 @@ bool saveConfig(const Config& cfg) {
     j["scrollStep"] = step;
     j["showPlayerList"] = cfg.showPlayerList;
     j["nfFont"] = cfg.nfFont;
+    if (!cfg.msaClientId.empty()) j["msaClientId"] = cfg.msaClientId;
 
     const std::string text = j.dump(2);
     const std::wstring path = configFilePathW();
@@ -203,6 +215,18 @@ bool saveConfig(const Config& cfg) {
     const size_t written = std::fwrite(text.data(), 1, text.size(), fp);
     std::fclose(fp);
     return written == text.size();
+}
+
+void applyLocalClientIdEnv() {
+    wchar_t probe[2]{};
+    if (GetEnvironmentVariableW(L"MISTCRAFT_CLIENT_ID", probe,
+                                static_cast<DWORD>(std::size(probe))) > 0) {
+        return;
+    }
+    const Config cfg = loadConfig();
+    if (cfg.msaClientId.empty()) return;
+    const std::wstring wide = utf8ToWide(cfg.msaClientId);
+    if (!wide.empty()) SetEnvironmentVariableW(L"MISTCRAFT_CLIENT_ID", wide.c_str());
 }
 
 }  // namespace mist

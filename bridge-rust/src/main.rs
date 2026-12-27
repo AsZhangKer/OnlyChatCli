@@ -48,7 +48,6 @@ fn azalea_cache_path() -> Option<std::path::PathBuf> {
 //   1. 缓存里的 MC 令牌还有效 —— 直接拿它登录，一个网络请求都不发；
 //   2. 过期了 —— 用自己的代码刷新/兑换，失败时把 HTTP 状态码和微软原文带回前端。
 
-const MS_CLIENT_ID: &str = "YOUR_CLIENT_ID";
 const MS_SCOPE: &str = "XboxLive.signin offline_access";
 const MS_TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
 
@@ -74,11 +73,17 @@ fn clip(s: &str, n: usize) -> String {
 /// 微软的 refresh_token 绑定签发它的 client_id，azalea 内置的刷新函数用的是
 /// login.live.com + 另一个 client_id，和 Go 领到的令牌根本不通用。
 async fn refresh_msa_token(refresh_token: &str) -> Result<(String, String, u64), String> {
+    // Client ID 只从运行环境读取，不写进仓库或发行包。
+    let client_id = std::env::var("MISTCRAFT_CLIENT_ID").unwrap_or_default();
+    let client_id = client_id.trim();
+    if client_id.is_empty() {
+        return Err("未配置微软 Client ID：请设置环境变量 MISTCRAFT_CLIENT_ID，或在本地 config.json 中填写 msaClientId".to_string());
+    }
     let client = reqwest::Client::new();
     let resp = client
         .post(MS_TOKEN_URL)
         .form(&[
-            ("client_id", MS_CLIENT_ID),
+            ("client_id", client_id),
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh_token),
             ("scope", MS_SCOPE),

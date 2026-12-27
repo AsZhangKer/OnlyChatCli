@@ -1,7 +1,7 @@
 // Mistcraft Client —— 配置持久化
 //
 // 保存账户与服务器列表到 %APPDATA%\Mistcraft\config.json。
-// 只存非敏感信息：用户名、认证方式、正版账户的 UUID 与登录状态。
+// 本地配置可额外保存 msaClientId（微软 OAuth Client ID），该字段不会提交到仓库。
 // 令牌由后端放在 msa-cache 目录里，配置文件不碰。
 #pragma once
 
@@ -33,6 +33,7 @@ struct Config {
     int scrollStep = 1;         // 滚轮每格滚动行数
     bool showPlayerList = false;
     bool nfFont = false;        // NF（Nerd Font）图标/符号模式
+    std::string msaClientId;    // 本地可选：微软 OAuth Client ID，不提交到仓库
 };
 
 // 配置文件绝对路径（目录不存在时自动创建）
@@ -46,5 +47,9 @@ Config loadConfig();
 
 // 写入
 bool saveConfig(const Config& cfg);
+
+// 如果环境变量 MISTCRAFT_CLIENT_ID 未设置，则从本地 config.json 的 msaClientId 注入，
+// 供内嵌后端与 Node/Rust 后端读取；不要把这个值写进源码或发行包。
+void applyLocalClientIdEnv();
 
 }  // namespace mist

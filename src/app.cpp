@@ -450,7 +450,7 @@ Bridge::Backend App::backendForVersion(const std::string& v) {
 
 // 从 ping 结果里的版本名猜后端。
 //
-// 服务器在 ping 里报的版本名五花八门，比如 example.org 报的是
+// 服务器在 ping 里报的版本名五花八门，比如某些服务器报的是
 // "Miik Casual 26.3"（MOTD 里的服务器名 + 版本），所以这里用子串匹配，
 // 而不是像 backendForVersion 那样精确等于。
 Bridge::Backend App::backendForServerVersion(const std::string& name) {

@@ -5,7 +5,13 @@ rem        build.bat debug        -> debug with symbols
 rem        build.bat msvc         -> force MSVC (Visual Studio C++ toolset)
 rem        build.bat msvc debug   -> MSVC debug
 rem        build.bat release      -> standalone release without diagnostics or chat export
+rem        build.bat release upx  -> release, then compress the final exe with UPX
 rem        build.bat noembed      -> do not embed the Go bridge (old two-file layout)
+rem
+rem Release build needs the Microsoft OAuth Client ID injected at build time,
+rem not stored in source: set MISTCRAFT_CLIENT_ID in the environment, or put it
+rem in build\client-id.local (git-ignored). The value is embedded into the
+rem release binary and is never written back to source files.
 rem
 rem Single-file release: the Go protocol backend (bridge-go) is built with
 rem -trimpath -ldflags "-s -w", wrapped into an RCDATA resource (BRIDGE_EXE) and
@@ -26,11 +32,13 @@ set "CFG=release"
 set "FORCE_MSVC="
 set "NOEMBED="
 set "PUBLIC_RELEASE="
+set "USE_UPX="
 for %%A in (%*) do (
   if /i "%%A"=="debug" set "CFG=debug"
   if /i "%%A"=="msvc" set "FORCE_MSVC=1"
   if /i "%%A"=="noembed" set "NOEMBED=1"
   if /i "%%A"=="release" set "PUBLIC_RELEASE=1"
+  if /i "%%A"=="upx" set "USE_UPX=1"
 )
 
 set "SRCS=src\main.cpp src\app.cpp src\app_mcp.cpp src\mcp.cpp src\config.cpp"
@@ -52,6 +60,14 @@ if defined PUBLIC_RELEASE (
   set "DEFINE=/DMISTCRAFT_NO_LOG"
   if not exist "build\release" mkdir "build\release"
   if not exist "build\release-work" mkdir "build\release-work"
+  if not defined MISTCRAFT_CLIENT_ID if exist "build\client-id.local" (
+    for /f "usebackq delims=" %%I in ("build\client-id.local") do if not defined MISTCRAFT_CLIENT_ID set "MISTCRAFT_CLIENT_ID=%%I"
+  )
+  if not defined MISTCRAFT_CLIENT_ID (
+    echo [ERROR] release build requires MISTCRAFT_CLIENT_ID.
+    echo         set MISTCRAFT_CLIENT_ID=... or store it in build\client-id.local ^(git-ignored^).
+    exit /b 1
+  )
 )
 set "OLD=%OUT:.exe=.old.exe%"
 
@@ -81,7 +97,7 @@ goto SKIP_BRIDGE
 
 :PUBLIC_BRIDGE
 pushd bridge-go || exit /b 1
-"%GOEXE%" build -tags mistcraft_nolog -trimpath -ldflags "-s -w" -o "..\%RES_DIR%\bridge-embed.exe" .
+"%GOEXE%" build -tags mistcraft_nolog -trimpath -ldflags "-s -w -X main.msaClientIDBuiltin=%MISTCRAFT_CLIENT_ID%" -o "..\%RES_DIR%\bridge-embed.exe" .
 if errorlevel 1 (
   popd
   exit /b 1
@@ -203,5 +219,25 @@ echo.
 echo [OK] %OUT%
 for %%F in ("%OUT%") do echo      size: %%~zF bytes
 
+if not defined USE_UPX goto CLEANUP
+set "UPX_EXE="
+if exist "build\tools\upx\upx.exe" set "UPX_EXE=build\tools\upx\upx.exe"
+if defined UPX_EXE goto RUN_UPX
+where upx >nul 2>nul
+if errorlevel 1 (
+  echo [ERROR] upx not found in PATH or build\tools\upx\upx.exe
+  exit /b 1
+)
+set "UPX_EXE=upx"
+:RUN_UPX
+echo [UPX] compressing %OUT% ...
+"%UPX_EXE%" --best --lzma "%OUT%"
+if errorlevel 1 (
+  echo [ERROR] UPX compression failed
+  exit /b 1
+)
+for %%F in ("%OUT%") do echo      packed size: %%~zF bytes
+
+:CLEANUP
 del /f /q "%OLD%" >nul 2>nul
 endlocal

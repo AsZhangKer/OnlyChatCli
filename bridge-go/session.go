@@ -56,7 +56,7 @@ func supportedVersions() []string {
 //
 // go-mc 的 Dialer 只在「地址里不含端口」时才去查 SRV，而前端总是把
 // host 和 port 分开传过来，拼出来一律带端口，于是 SRV 永远不生效 —— 之前
-// example.com / example.org 连不上就是这个原因。
+// 使用 SRV 记录解析的服务器连不上就是这个原因。
 //
 // 这里把「端口是默认 25565 且主机不是 IP」还原成不带端口的写法交给 go-mc：
 // 它会自己查 SRV 并按结果建连，而 join() 里的 SplitHostPort 会回退成

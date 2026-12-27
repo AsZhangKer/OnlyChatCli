@@ -258,6 +258,9 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // 本地 Client ID（config.json 的 msaClientId）只在运行时注入给后端，
+    // 不写进源码或发行包；已有环境变量时优先使用环境变量。
+    mist::applyLocalClientIdEnv();
     mist::Bridge bridge;
 #ifdef MISTCRAFT_NO_LOG
     if (!backendArg.empty() && backendArg != "auto" && backendArg != "go") {

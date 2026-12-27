@@ -120,11 +120,10 @@ process.stderr.on('error', () => {})
 // ─────────────────────────── 会话管理 ───────────────────────────
 const DEFAULT_SESSION = 'main'
 
-// 微软 OAuth 的 client id。
-// 默认用申请过白名单的 Azure 应用 ID；环境变量 MISTCRAFT_CLIENT_ID 可以覆盖。
-// 老牌的任天堂公共 ID（YOUR_FALLBACK_CLIENT_ID）现在经常被微软限制，作为后备。
-const CLIENT_ID = (process.env.MISTCRAFT_CLIENT_ID || 'YOUR_CLIENT_ID').trim()
-const FALLBACK_CLIENT_ID = 'YOUR_FALLBACK_CLIENT_ID'
+// 微软 OAuth 的 client id 只从运行环境读取，不写进仓库或发行包。
+// MISTCRAFT_CLIENT_ID 指定主 ID；可选的 MISTCRAFT_FALLBACK_CLIENT_ID 作为后备。
+const CLIENT_ID = (process.env.MISTCRAFT_CLIENT_ID || '').trim()
+const FALLBACK_CLIENT_ID = (process.env.MISTCRAFT_FALLBACK_CLIENT_ID || '').trim()
 let activeClientId = CLIENT_ID      // 本次进程实际在用的 id（登录成功后固定下来）
 
 /**
@@ -1112,6 +1111,11 @@ async function handleLogin(cmd) {
     emitS(s, { ev: 'login', ok: false, account, error: '缺少账户标识' })
     return
   }
+  if (!activeClientId) {
+    emitS(s, { ev: 'login', ok: false, account,
+      error: '未配置微软 Client ID：请设置环境变量 MISTCRAFT_CLIENT_ID，或在本地 config.json 中填写 msaClientId' })
+    return
+  }
   const cacheName = account.replace(/[^a-zA-Z0-9._@-]/g, '_')
   const profilesFolder = path.join(
     process.env.APPDATA || process.cwd(), 'Mistcraft', 'msa-cache', cacheName
@@ -1145,11 +1149,11 @@ async function handleLogin(cmd) {
       res = await attempt(activeClientId)
     } catch (e) {
       const msg = String(e?.message ?? e)
-      // 主 Client ID 被拒时退回到老公共 ID 再试一次（部分账号/地区只认其中一个）
-      if (activeClientId !== FALLBACK_CLIENT_ID) {
+      // 主 Client ID 被拒时，如果配置了后备 ID 再试一次
+      if (FALLBACK_CLIENT_ID && activeClientId !== FALLBACK_CLIENT_ID) {
         emitS(s, {
           ev: 'log', level: 'warn',
-          text: `主 Client ID 登录失败（${msg}），改用公共 ID 重试`
+          text: `主 Client ID 登录失败（${msg}），改用后备 ID 重试`
         })
         activeClientId = FALLBACK_CLIENT_ID
         res = await attempt(activeClientId)
@@ -1288,9 +1292,9 @@ logAt('info', 'init', 'bridge starting', {
   arch: process.arch,
   cwd: process.cwd(),
   appdata: process.env.APPDATA,
-  clientId: CLIENT_ID,
+  clientIdConfigured: Boolean(CLIENT_ID),
   flow: flowFor(CLIENT_ID),
-  fallbackClientId: FALLBACK_CLIENT_ID,
+  fallbackConfigured: Boolean(FALLBACK_CLIENT_ID),
   logLevel: LOG_LEVEL,
   envLogLevel: process.env.MISTCRAFT_LOG || '(unset)'
 })

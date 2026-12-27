@@ -216,14 +216,17 @@ set MISTCRAFT_LOG=error   只记错误
 
 `build.bat release` 用 MSVC 构建无日志单文件正式版，产物为 `build\release\mistcraft.exe`，只用内嵌 Go 后端。它不创建、轮转或读取运行日志，也不提供聊天记录导出；仍会显示即时错误，保存 `config.json` 和正版登录所需的凭据缓存。普通开发构建保留日志功能。
 
+正式版构建时需要把微软 Client ID 从本机注入到内嵌 Go 后端：设置环境变量 `MISTCRAFT_CLIENT_ID`，或写入 `build\client-id.local`（已被 `.gitignore` 排除）。`build.bat release` 不会把该值写回源码或提交到仓库。`build.bat release upx` 会在构建完成后使用 `upx --best --lzma` 压缩最终 EXE（UPX 位于 PATH 或 `build\tools\upx\upx.exe`）。
+
 Windows 上两种工具链都能用：优先 MinGW-w64（`C:\mingw64\bin\g++.exe`），没有则用 MSVC
 （`vswhere` 找 Visual Studio 的 C++ 工具集）。
 
 ```
-build.bat          发布版（单文件，内嵌 Go 后端）
-build.bat debug    调试版，带符号
-build.bat msvc     强制 MSVC
-build.bat noembed  不内嵌 Go 后端（老的两文件布局）
+build.bat                发布版（单文件，内嵌 Go 后端）
+build.bat release upx    发布版并用 UPX 加壳
+build.bat debug          调试版，带符号
+build.bat msvc           强制 MSVC
+build.bat noembed        不内嵌 Go 后端（老的两文件布局）
 ```
 
 发布产物是**一个 exe**：`build/mistcraft.exe`（约 9.8 MB），里面已经装了前端 + Go 协议后端。
@@ -328,17 +331,23 @@ npm install
 > 第一次用正版账户连服时一定会要求一次授权（大约十几秒）。授权完成前进不了游戏，
 > 此时发消息会提示「正在等正版授权」，不会静默失败。
 
-**微软 Client ID**：默认使用申请过白名单的 Azure 应用
-`YOUR_CLIENT_ID`（走 MSAL 流程）；
-也可以用环境变量覆盖：
+**微软 Client ID**：源码仓库不包含任何 Client ID。正式发行版在构建时由维护者从本机注入
+一份内置 Client ID，因此开箱即可正版登录；源码构建或本地开发需要自行配置：
 
 ```
 set MISTCRAFT_CLIENT_ID=你的 Azure 应用 ID
 ```
 
-如果 Azure 应用被拒（`invalid_client` / `invalid_scope`），会自动退回老的
-任天堂公共 ID `YOUR_FALLBACK_CLIENT_ID`（走 live 流程）再试一次，并在聊天区提示。
+也可以把 ID 写到本地 `config.json`（与 EXE 同目录，已被 `.gitignore` 排除）的
+`msaClientId` 字段，程序启动时会注入给后端（优先级高于发行版内置值）：
+
+```json
+{ "msaClientId": "你的 Azure 应用 ID" }
+```
+
 GUID 形式的 ID 走 MSAL，`000000004...` 形式的老 ID 走 live，程序按格式自动选择。
+如果 Azure 应用被拒（`invalid_client` / `invalid_scope`），Node 后端可额外设置
+`MISTCRAFT_FALLBACK_CLIENT_ID` 作为后备 ID 再试一次；未配置时不会重试。
 
 登录成功的账户名字显示为**金色**，离线账户是**绿色**，第二行显示 UUID 与类型。
 

@@ -192,7 +192,7 @@ int main() {
     inject(app, R"({"ev":"state","session":"s1","value":"playing"})");
 
     // 场景一·五：只输入 "/" 时的补全。
-    // 真实服务器（example.com）返回 start=1 / length=0，斜杠必须保留。
+    // 真实服务器返回 start=1 / length=0，斜杠必须保留。
     std::cout << "\n════════ 斜杠保护：输入 / 后补全（110x28）════════\n";
     {
         // 先验证：输入触发的自动补全不能替用户改输入框

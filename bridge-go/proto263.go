@@ -355,7 +355,7 @@ func uuidToString(u [16]byte) string {
 // dialAddr263 决定 26.3 客户端真正要连的地址。
 //
 // 和原版客户端一致：端口是默认 25565 且主机是域名时，先查
-// _minecraft._tcp.<域名> 的 SRV 记录（example.org 就挂在 30050 上）。
+// _minecraft._tcp.<域名> 的 SRV 记录（例如很多服务器把入口挂在非 25565 端口上）。
 // 握手包里仍然填用户输入的原始域名。
 func dialAddr263(host string, port int) string {
 	if port == 25565 && net.ParseIP(host) == nil {

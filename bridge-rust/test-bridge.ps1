@@ -17,7 +17,7 @@ Start-Sleep -Milliseconds 1500
 $first = $p.StandardOutput.ReadLineAsync()
 if ($first.Wait(5000)) { Write-Output ("READY: " + $first.Result) }
 
-$connect = '{"cmd":"connect","session":"s1","host":"example.org","port":25565,"username":"RustBridgeTest","version":"26.3","auth":"offline","cacheKey":"RustBridgeTest"}'
+$connect = '{"cmd":"connect","session":"s1","host":"example.com","port":25565,"username":"RustBridgeTest","version":"26.3","auth":"offline","cacheKey":"RustBridgeTest"}'
 $p.StandardInput.WriteLine($connect)
 $p.StandardInput.Flush()
 
