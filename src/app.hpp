@@ -60,8 +60,7 @@ enum class Panel {
     PlayerList,
     Container,
     TabList,
-    Scoreboard,
-    Bossbar
+    Scoreboard
 };
 
 // ── 焦点所在栏 ───────────────────────────────────────────────
@@ -353,6 +352,7 @@ public:
     size_t cursor() const;
     int scrollOffset() const;
     bool showPlayers() const { return showPlayers_; }
+    bool showBossbars() const { return showBossbars_; }
     bool showHelp() const { return panel_ == Panel::Help; }
     const Completion& completion() const;
     ConnState connState() const;
@@ -551,6 +551,7 @@ private:
     std::string loginState_;
     ServerForm form_;
     bool showPlayers_ = false;
+    bool showBossbars_ = false;
     int width_ = 100;
     int height_ = 30;
     bool quit_ = false;

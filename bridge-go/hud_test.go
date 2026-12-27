@@ -218,6 +218,31 @@ func TestTabScoreboardBossbarAcrossVersions(t *testing.T) {
 			if sb["present"] != true {
 				t.Fatalf("updated scoreboard = %#v", sb)
 			}
+			// Scoreboard line text supplied via team prefix/suffix (common plugin pattern).
+			joinMode := any(3)
+			if def.Protocol >= 771 {
+				joinMode = "join"
+			}
+			if err := peer.send("play", "teams", map[string]any{
+				"team": "red", "mode": joinMode, "players": []any{"Gold"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			sb = waitEventMatching(t, events, "scoreboard", func(ev map[string]any) bool {
+				rows, _ := ev["entries"].([]map[string]any)
+				if len(rows) != 2 {
+					return false
+				}
+				s, _ := rows[1]["textAnsi"].(string)
+				return strings.Contains(s, "255;85;85m")
+			})
+			rows = sb["entries"].([]map[string]any)
+			goldAnsi, _ := rows[1]["textAnsi"].(string)
+			if rows[1]["text"] != "[RED] Gold!" ||
+				!strings.Contains(goldAnsi, "255;85;85m") ||
+				!strings.Contains(goldAnsi, "170;170;170m") {
+				t.Fatalf("team scoreboard row = %#v (ansi=%q)", rows[1], goldAnsi)
+			}
 			if def.HasPacket("play", "toClient", "reset_score") {
 				if err := peer.send("play", "reset_score", map[string]any{
 					"entity_name": "Gold", "objective_name": "side",

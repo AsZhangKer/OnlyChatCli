@@ -258,7 +258,7 @@ inline void mouseRow(std::vector<MouseHit>* hits, int x, int y, int w, int h,
 }
 
 // ── 玩家列表侧栏 ─────────────────────────────────────────────
-inline std::vector<std::string> buildPlayerPanel(const App& app, int panelW, int panelH, std::vector<MouseHit>* hits = nullptr, int x = 0) {
+inline std::vector<std::string> buildPlayerPanel(const App& app, int panelW, int panelH, std::vector<MouseHit>* hits = nullptr, int x = 0, int yOffset = 0) {
     std::vector<std::string> lines;
     const size_t w = static_cast<size_t>(panelW);
 
@@ -283,7 +283,7 @@ inline std::vector<std::string> buildPlayerPanel(const App& app, int panelW, int
         const size_t rw = display_width(right);
         line += (w > used + rw) ? std::string(w - used - rw, ' ') : std::string(1, ' ');
         line += kDim + right + kReset + kPanel;
-        mouseRow(hits,x,1+static_cast<int>(lines.size()),panelW,1,MouseAction::Player,shown);
+        mouseRow(hits,x,yOffset+1+static_cast<int>(lines.size()),panelW,1,MouseAction::Player,shown);
         lines.push_back(fitTo(line, w));
         ++shown;
     }
@@ -332,7 +332,7 @@ inline std::vector<std::string> buildCompletionPanel(const App& app, int width, 
 }
 
 // ── 聊天内的玩家列表面板 ─────────────────────────────────────
-inline std::vector<std::string> buildModalPanel(const App& app, int width, int height, std::vector<MouseHit>* hits = nullptr) {
+inline std::vector<std::string> buildModalPanel(const App& app, int width, int height, std::vector<MouseHit>* hits = nullptr, int yOffset = 0) {
     std::vector<std::string> lines;
     if (app.panel() != Panel::PlayerList) return lines;
 
@@ -373,7 +373,7 @@ inline std::vector<std::string> buildModalPanel(const App& app, int width, int h
                 body += gm[p.gamemode];
             }
         }
-        if (static_cast<int>(lines.size()) < height) mouseRow(hits,0,1+static_cast<int>(lines.size()),width,1,MouseAction::Player,i);
+        if (static_cast<int>(lines.size()) < height) mouseRow(hits,0,yOffset+1+static_cast<int>(lines.size()),width,1,MouseAction::Player,i);
         lines.push_back(makeLine(selected ? " > " : "   ", body, selected ? kSel : kPanel));
     }
     if (total == 0) {
@@ -389,7 +389,7 @@ inline std::vector<std::string> buildModalPanel(const App& app, int width, int h
 
 // ── 服务端容器面板（箱子菜单等）──────────────────────────────
 inline std::vector<std::string> buildContainerPanel(const App& app, int width, int height,
-                                                    std::vector<MouseHit>* hits = nullptr, int x = 0) {
+                                                    std::vector<MouseHit>* hits = nullptr, int x = 0, int yOffset = 0) {
     const auto& c = app.container();
     if (!c.open) return {};
     const int w = std::max(20, width);
@@ -470,7 +470,7 @@ inline std::vector<std::string> buildContainerPanel(const App& app, int width, i
                 } else {
                     line += cell;
                 }
-                if (hits) mouseRow(hits, x + col * cellW, 1 + static_cast<int>(lines.size()),
+                if (hits) mouseRow(hits, x + col * cellW, yOffset + 1 + static_cast<int>(lines.size()),
                                    cellW, 1, MouseAction::ContainerSlot, slot);
             }
             const size_t used = display_width(line);
@@ -495,7 +495,7 @@ inline std::vector<std::string> buildContainerPanel(const App& app, int width, i
             body = padRight(body, static_cast<size_t>(std::max(1, w - 1)));
             if (slot == sel) lines.push_back(std::string(kSel) + body + kReset);
             else lines.push_back(std::string(kPanel) + body + kReset);
-            if (hits) mouseRow(hits, x, 1 + static_cast<int>(lines.size()),
+            if (hits) mouseRow(hits, x, yOffset + 1 + static_cast<int>(lines.size()),
                                w, 1, MouseAction::ContainerSlot, slot);
         }
     }
@@ -696,10 +696,9 @@ inline std::vector<std::string> buildScoreboardPanel(const App& app, int width, 
     return windowLines(all, h, app.panelSel());
 }
 
-// ── BossBar 面板（默认隐藏，B 打开；多条上下堆叠）─────────────
-inline std::vector<std::string> buildBossbarPanel(const App& app, int width, int height) {
+// ── BossBar 固定顶部区域（默认隐藏，B 打开；多条上下堆叠）──────
+inline std::vector<std::string> buildBossbarLines(const App& app, int width) {
     const int w = std::max(20, width);
-    const int h = std::max(3, height);
     const auto& bars = app.bossbars();
     std::vector<std::string> all;
     if (bars.empty()) {
@@ -750,7 +749,7 @@ inline std::vector<std::string> buildBossbarPanel(const App& app, int width, int
             if (bi + 1 < bars.size()) all.emplace_back();
         }
     }
-    return windowLines(all, h, app.panelSel());
+    return all;
 }
 
 // ── 帮助面板 ─────────────────────────────────────────────────
@@ -767,7 +766,7 @@ inline std::vector<std::string> buildHelpPanel(int width, int height) {
         {"← / → / Home / End", "移动输入光标"},
         {"Ctrl+U / Ctrl+W", "清空输入 / 删除前一个词"},
         {"S", "打开或关闭计分板（失焦时，无计分板显示 (空)）"},
-        {"B", "打开或关闭 BossBar 叠层（失焦时）"},
+        {"B", "打开或关闭顶部 BossBar 区域（失焦时，压缩聊天区高度）"},
         {"K", "玩家侧栏（焦点不在输入框时）"},
         {"L", "完整玩家列表（焦点不在输入框时）"},
         {"H", "打开或关闭本帮助（焦点不在输入框时）"},
@@ -1258,13 +1257,23 @@ inline std::vector<std::string> renderChat(const App& app, int width, int height
     const int statusH = 1;
     const int inputH = 1;
     const int actionH = app.actionBar().empty() ? 0 : 1;
+
+    // BossBar 打开后固定在聊天页顶部，占用高度并压缩下面的聊天/面板区域。
+    std::vector<std::string> bossLines;
+    if (app.showBossbars()) bossLines = buildBossbarLines(app, width);
+    const int bossMaxH = std::max(0, height - statusH - inputH - actionH - 1);
+    const int bossH = std::min(static_cast<int>(bossLines.size()), bossMaxH);
+    for (int i = 0; i < bossH; ++i)
+        lines.push_back(fitTo(bossLines[static_cast<size_t>(i)], static_cast<size_t>(width)));
+
     int firstCompletion = 0;
-    const int completionRoom = std::min(6,height-statusH-inputH-actionH-1);
+    const int completionRoom = std::min(6, height - statusH - bossH - inputH - actionH - 1);
     auto complLines = app.panel() == Panel::None && app.inputFocused() && completionRoom>0
         ? buildCompletionPanel(app,width,completionRoom,&firstCompletion) : std::vector<std::string>{};
     const int complH=static_cast<int>(complLines.size());
 
-    const int contentH = height - statusH - inputH - actionH - complH;
+    const int contentH = std::max(0, height - statusH - bossH - inputH - actionH - complH);
+    const int contentTop = statusH + bossH;
     const int panelW = (app.showPlayers() && app.panel() == Panel::None)
                            ? std::min(24, width / 3)
                            : 0;
@@ -1303,24 +1312,22 @@ inline std::vector<std::string> renderChat(const App& app, int width, int height
     }
 
     std::vector<std::string> playerLines;
-    if (panelW > 0) playerLines = buildPlayerPanel(app, panelW, contentH,hits,chatW);
+    if (panelW > 0) playerLines = buildPlayerPanel(app, panelW, contentH,hits,chatW,bossH);
 
     std::vector<std::string> helpLines;
     if (app.showHelp()) helpLines = buildHelpPanel(chatW, contentH);
 
     std::vector<std::string> modalLines;
     if (app.panel() == Panel::PlayerList) {
-        modalLines = buildModalPanel(app, chatW, contentH,hits);
+        modalLines = buildModalPanel(app, chatW, contentH,hits,bossH);
     } else if (app.panel() == Panel::TabList) {
         modalLines = buildTabPanel(app, chatW, contentH);
     } else if (app.panel() == Panel::Scoreboard) {
         modalLines = buildScoreboardPanel(app, chatW, contentH);
-    } else if (app.panel() == Panel::Bossbar) {
-        modalLines = buildBossbarPanel(app, chatW, contentH);
     }
     std::vector<std::string> containerLines;
     if (app.panel() == Panel::Container && app.container().open) {
-        containerLines = buildContainerPanel(app, chatW, contentH, hits, 0);
+        containerLines = buildContainerPanel(app, chatW, contentH, hits, 0, bossH);
     }
 
 
@@ -1342,9 +1349,9 @@ inline std::vector<std::string> renderChat(const App& app, int width, int height
             if (r >= offset && r - offset < static_cast<int>(chatLines.size())) {
                 const size_t li = static_cast<size_t>(r - offset);
                 left = chatLines[li];
-                mouseRow(hits,0,statusH+r,chatW,1,MouseAction::ChatLine,chatLineIdx[li]);
-                if (chatLineMap && statusH + r < static_cast<int>(chatLineMap->size())) {
-                    (*chatLineMap)[static_cast<size_t>(statusH + r)] = chatLineIdx[li];
+                mouseRow(hits,0,contentTop+r,chatW,1,MouseAction::ChatLine,chatLineIdx[li]);
+                if (chatLineMap && contentTop + r < static_cast<int>(chatLineMap->size())) {
+                    (*chatLineMap)[static_cast<size_t>(contentTop + r)] = chatLineIdx[li];
                 }
             }
         }
@@ -1600,7 +1607,47 @@ inline std::string render(const App& app, int width, int height,
 
     const int leftW = splitLeftWidth(width);
     const int rightW = width - leftW;
-    const int bodyH = height - 1;   // 最后一行留给常驻提示栏
+
+    // 底栏只放自定义快捷键，放不下时最多折成两行，再不够用省略号。
+    const auto buttons = controlsFor(app);        // 鼠标菜单 / 弹窗用完整列表
+    const auto bottomButtons = bottomControlsFor(app);
+    struct FooterItem { Control c; std::string text; int x = 0; int w = 0; };
+    std::vector<std::vector<FooterItem>> footerLines;
+    bool footerOverflow = false;
+    int footerEllipsisX = -1;
+    if (!app.mcpControlled()) {
+        std::vector<Control> toks;
+        toks.push_back(action("菜单", MouseAction::Menu));
+        for (const auto& c : bottomButtons) toks.push_back(c);
+        footerLines.emplace_back();
+        int x = 1;
+        for (const auto& c : toks) {
+            std::string txt = buttonText(c);
+            int tw = static_cast<int>(display_width(txt));
+            if (x > 1 && x + tw > width) {
+                if (footerLines.size() >= 2) { footerOverflow = true; break; }
+                footerLines.emplace_back();
+                x = 1;
+            }
+            if (x + tw > width) {
+                if (width - x < 2) { footerOverflow = true; break; }
+                txt = truncate_to_width(txt, static_cast<size_t>(width - x), true);
+                tw = static_cast<int>(display_width(txt));
+            }
+            footerLines.back().push_back({c, txt, x, tw});
+            x += tw + 1;
+        }
+        if (footerOverflow) {
+            auto& last = footerLines.back();
+            while (!last.empty() && last.back().x + last.back().w > width - 1)
+                last.pop_back();
+            int endX = last.empty() ? 1 : last.back().x + last.back().w;
+            if (endX < width - 1) ++endX;
+            footerEllipsisX = std::min(width - 1, endX);
+        }
+    }
+    const int footerH = app.mcpControlled() ? 1 : static_cast<int>(std::max<size_t>(1, footerLines.size()));
+    const int bodyH = height - footerH;
 
     if (hits) hits->clear();
     mouseRow(hits,0,0,leftW,1,MouseAction::LeftFocus);
@@ -1631,7 +1678,6 @@ inline std::string render(const App& app, int width, int height,
         }
     }
 
-    const auto buttons=controlsFor(app);
     if(app.dialog()!=Dialog::None) {
         if(hits) hits->clear();
         const int row=drawDialog(screen,width,bodyH,app.dialogText());
@@ -1649,15 +1695,26 @@ inline std::string render(const App& app, int width, int height,
         const char* label = width < 22 ? "AI 接管 · F12 收回" : " AI 接管中 · F12 收回";
         screen.push_back(std::string(kAgentBar) + fitTo(label, static_cast<size_t>(width)) + kReset);
     } else {
-        std::string bar=std::string(kBar)+" ";
-        int x=1;
-        auto add=[&](const Control& c){addButton(bar,hits,x,bodyH,c);x+=static_cast<int>(display_width(buttonText(c)))+1;bar+=' ';};
-        add(action("菜单",MouseAction::Menu));
-        for(const auto& c:buttons) {
-            if(x+static_cast<int>(display_width(buttonText(c)))>width) break;
-            add(c);
+        for (int li = 0; li < footerH; ++li) {
+            const int y = bodyH + li;
+            const auto& line = footerLines[static_cast<size_t>(li)];
+            std::string bar = std::string(kBar) + " ";
+            int cursor = 1;
+            for (const auto& it : line) {
+                if (it.x > cursor) bar += std::string(static_cast<size_t>(it.x - cursor), ' ');
+                if (hits) hits->push_back({it.x, y, it.w, 1, it.c.action, it.c.value, it.c.key});
+                bar += it.text;
+                cursor = it.x + it.w;
+            }
+            const bool hasEllipsis = footerOverflow && li == footerH - 1 && footerEllipsisX >= 0;
+            if (hasEllipsis) {
+                if (footerEllipsisX > cursor) bar += std::string(static_cast<size_t>(footerEllipsisX - cursor), ' ');
+                bar += "…";
+                cursor = footerEllipsisX + 1;
+            }
+            (void)cursor;
+            screen.push_back(fitTo(bar, static_cast<size_t>(width)) + kReset);
         }
-        screen.push_back(fitTo(bar,static_cast<size_t>(width))+kReset);
         if(app.mouseMenuOpen()) drawMouseMenu(screen,width,height,app,hits,buttons);
     }
 

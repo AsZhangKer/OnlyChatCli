@@ -355,9 +355,10 @@ int main() {
     using K = mist::Key;
     mist::App mouse(bridge);
     constexpr int narrowWidth = 22;
-    mouse.setSize(narrowWidth,8);
+    int mouseW = narrowWidth, mouseH = 8;
+    mouse.setSize(mouseW, mouseH);
     mouse.startup();
-    auto click = [&](MA a, int v=-999, K k=K::None, wchar_t c=0) {return mouseClick(mouse,narrowWidth,8,a,v,k,c);};
+    auto click = [&](MA a, int v=-999, K k=K::None, wchar_t c=0) {return mouseClick(mouse,mouseW,mouseH,a,v,k,c);};
     auto key = [&](K k,wchar_t c=0){return click(MA::Key,-999,k,c);};
     const bool hintOK = mist::tui::render(mouse,110,28).find("[C]账户") != std::string::npos &&
         mist::tui::buttonText(mist::tui::button("连接", K::Enter)) == "[Enter]连接" &&
@@ -367,6 +368,8 @@ int main() {
         mist::tui::render(mouse,narrowWidth,8).find("[C]账户") != std::string::npos &&
         click(MA::MenuPage,1) && click(MA::MenuPage,-1) &&
         key(K::Char,L'a') && mouse.screen()==mist::Screen::ServerEdit;
+    mouseW = 96; mouseH = 28;
+    mouse.setSize(mouseW, mouseH);
     bool formOK=click(MA::FormField,3) && mouse.form().focus==3 && click(MA::Menu) && key(K::Right) && mouse.form().version!="auto";
     formOK=formOK && click(MA::Menu) && key(K::F6) && mouse.dialog()==mist::Dialog::SaveForm &&
         click(MA::Menu) && key(K::Char,L'd') && mouse.dialog()==mist::Dialog::None && mouse.screen()==mist::Screen::ServerList;
@@ -531,9 +534,14 @@ int main() {
         scoreText.find("Iron") != std::string::npos && scoreText.find("25") != std::string::npos &&
         scoreText.find("Gold") != std::string::npos;
 
+    press(hud, mist::Key::Esc); // 关闭计分板，回到普通聊天页
+    inject(hud, R"({"ev":"message","session":"s1","type":"system","plain":"聊天内容仍在","ansi":"聊天内容仍在","sender":null})");
     typeChar(hud, L'b');
-    const bool bossEmptyOK = hud.panel() == mist::Panel::Bossbar &&
-        plainize(mist::tui::render(hud, W, H)).find("(空)") != std::string::npos;
+    const auto emptyBossRender = mist::tui::render(hud, W, H);
+    const auto emptyBossText = plainize(emptyBossRender);
+    const bool bossEmptyOK = hud.showBossbars() && hud.panel() == mist::Panel::None &&
+        emptyBossText.find("(空)") != std::string::npos &&
+        emptyBossText.find("聊天内容仍在") != std::string::npos;
     inject(hud, R"({"ev":"bossbars","session":"s1","list":[
         {"id":"b1","title":"末影龙","titleAnsi":"\u001b[38;2;255;85;85m末影龙\u001b[39m","health":0.75,"color":2,"overlay":1,"flags":0},
         {"id":"b2","title":"第二条","titleAnsi":"\u001b[38;2;85;85;255m第二条\u001b[39m","health":0.25,"color":1,"overlay":0,"flags":0}
@@ -541,21 +549,37 @@ int main() {
     const auto bossRender = mist::tui::render(hud, W, H);
     const auto bossText = plainize(bossRender);
     const size_t p1 = bossText.find("末影龙"), p2 = bossText.find("第二条");
-    const bool bossOK = p1 != std::string::npos && p2 != std::string::npos && p1 < p2 &&
+    const size_t chatPos = bossText.find("聊天内容仍在");
+    const bool bossOK = hud.showBossbars() && hud.panel() == mist::Panel::None &&
+        p1 != std::string::npos && p2 != std::string::npos && p1 < p2 &&
+        chatPos != std::string::npos && p2 < chatPos &&
         bossRender.find("48;2;255;85;85m") != std::string::npos &&
         bossRender.find("48;2;85;85;255m") != std::string::npos &&
         bossText.find("75%") != std::string::npos && bossText.find("25%") != std::string::npos;
-    const bool hudOK = tabOK && scoreEmptyOK && scoreOK && bossEmptyOK && bossOK;
+
+    // 底栏：只留自定义快捷键、可折成两行、窄屏显示省略号
+    const auto wideFooter = plainize(mist::tui::render(hud, W, H));
+    const auto narrowFooter = plainize(mist::tui::render(hud, 42, H));
+    const bool footerOK = wideFooter.find("[Tab]TAB列表") != std::string::npos &&
+        wideFooter.find("[S]计分板") != std::string::npos &&
+        wideFooter.find("[B]Boss栏") != std::string::npos &&
+        wideFooter.find("[P]挂后台") != std::string::npos &&
+        wideFooter.find("[PgUp]") == std::string::npos &&
+        wideFooter.find("[Ctrl+V]") == std::string::npos &&
+        narrowFooter.find("…") != std::string::npos;
+
+    const bool hudOK = tabOK && scoreEmptyOK && scoreOK && bossEmptyOK && bossOK && footerOK;
     if (!hudOK) {
         std::cout << "  hud detail: tab=" << tabOK << " scoreEmpty=" << scoreEmptyOK
                   << " score=" << scoreOK << " bossEmpty=" << bossEmptyOK << " boss=" << bossOK
+                  << " footer=" << footerOK
                   << " panel=" << static_cast<int>(hud.panel()) << " inputFocused=" << hud.inputFocused()
                   << std::endl;
         std::cout << "  tabText=[" << tabText.substr(0, 200) << "]\n";
         std::cout << "  scoreText=[" << scoreText.substr(0, 200) << "]\n";
         std::cout << "  bossText=[" << bossText.substr(0, 200) << "]\n";
     }
-    std::cout << "TAB list, scoreboard (empty/rows), bossbar (stack/color/health): "
+    std::cout << "TAB list, scoreboard (empty/rows), bossbar pinned top, footer wrap: "
               << (hudOK ? "PASS" : "FAIL") << std::endl;
     return settingsOK && copyOK && lockOK && unlockOK && containerOK && hudOK ? 0 : 1;
 }

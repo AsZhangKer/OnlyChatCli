@@ -774,8 +774,7 @@ void App::clearHud(ServerSession& s) {
     s.tabFooterAnsi.clear();
     s.scoreboard = ScoreboardState{};
     s.bossbars.clear();
-    if (&s == fgPtr() && (panel_ == Panel::TabList || panel_ == Panel::Scoreboard ||
-                          panel_ == Panel::Bossbar)) {
+    if (&s == fgPtr() && (panel_ == Panel::TabList || panel_ == Panel::Scoreboard)) {
         panel_ = Panel::None;
     }
     if (changed) dirty_ = true;
@@ -867,6 +866,7 @@ void App::leaveChat(bool disconnect) {
     fg_ = -1;
     panel_ = Panel::None;
     showPlayers_ = false;
+    showBossbars_ = false;
     enterServerList();
 }
 
@@ -2816,7 +2816,7 @@ void App::onKeyChat(const InputEvent& ev) {
     }
 
     // 新叠加面板：支持上下键滚动，Esc 关闭。
-    if (panel_ == Panel::TabList || panel_ == Panel::Scoreboard || panel_ == Panel::Bossbar) {
+    if (panel_ == Panel::TabList || panel_ == Panel::Scoreboard) {
         const int page = std::max(1, height_ - 6);
         switch (ev.key) {
             case Key::Up: panelSel_ = std::max(0, panelSel_ - 1); dirty_ = true; return;
@@ -2830,7 +2830,7 @@ void App::onKeyChat(const InputEvent& ev) {
 
     // 焦点不在输入框：单键快捷键生效
     if (panel_ != Panel::None && panel_ != Panel::TabList &&
-        panel_ != Panel::Scoreboard && panel_ != Panel::Bossbar) {
+        panel_ != Panel::Scoreboard) {
         switch (ev.key) {
             case Key::Up: movePanelSelImpl(-1); return;
             case Key::Down: movePanelSelImpl(1); return;
@@ -2900,9 +2900,8 @@ void App::onKeyChat(const InputEvent& ev) {
                 return;
             }
             if (c == L'b') {
-                showPlayers_ = false;
-                panel_ = (panel_ == Panel::Bossbar) ? Panel::None : Panel::Bossbar;
-                panelSel_ = 0;
+                // BossBar 固定在聊天页最上方，打开时不离开聊天页面。
+                showBossbars_ = !showBossbars_;
                 dirty_ = true;
                 return;
             }

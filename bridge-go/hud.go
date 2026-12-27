@@ -150,6 +150,25 @@ func (g *genClient) handleTeams(p map[string]any) {
 	g.pMu.Lock()
 	g.emitPlayersLocked()
 	g.pMu.Unlock()
+	// Scoreboard plugins commonly put the visible line text in team prefix/suffix
+	// and use an invisible score holder (e.g. §1). Refresh rows after team updates.
+	g.emitScoreboard()
+}
+
+// scoreEntryDisplay resolves a scoreboard line's visible text, applying team
+// prefix/suffix/color just like vanilla does for score holders.
+func (g *genClient) scoreEntryDisplay(entry string, hasDisplay bool, dispPlain, dispAnsi string) (string, string) {
+	plain, ansi := entry, entry
+	if hasDisplay {
+		plain, ansi = dispPlain, dispAnsi
+	}
+	if g.teams != nil && g.teamByPlayer != nil {
+		if t := g.teams[g.teamByPlayer[entry]]; t != nil {
+			plain = t.prefixPlain + plain + t.suffixPlain
+			ansi = t.prefixAnsi + mcLegacyColorANSI(t.color) + ansi + "\x1b[0m" + t.suffixAnsi
+		}
+	}
+	return plain, ansi
 }
 
 func (g *genClient) displayForPlayer(pl *genPlayer) (string, string) {
@@ -335,10 +354,8 @@ func (g *genClient) emitScoreboard() {
 		}
 		out := make([]map[string]any, 0, len(rows))
 		for _, r := range rows {
-			textPlain, textAnsi := r.name, r.name
-			if r.entry.hasDisplay {
-				textPlain, textAnsi = r.entry.dispPlain, r.entry.dispAnsi
-			}
+			textPlain, textAnsi := g.scoreEntryDisplay(r.name, r.entry.hasDisplay,
+				r.entry.dispPlain, r.entry.dispAnsi)
 			item := map[string]any{
 				"text": textPlain, "textAnsi": textAnsi,
 				"value": r.entry.value,
