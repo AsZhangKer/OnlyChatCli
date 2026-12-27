@@ -157,27 +157,35 @@ if errorlevel 1 (
 set "OBJ=%RES_DIR%\obj"
 if not exist "%OBJ%" mkdir "%OBJ%"
 
-rem ---------- embed Go bridge as RCDATA resource ----------
+rem ---------- embed Go bridge (RCDATA) and application icon ----------
 set "RESARG="
-if defined NOEMBED goto SKIP_RES
-if not exist "%RES_DIR%\bridge-embed.exe" goto SKIP_RES
+set "ICON_SRC=%CD%\assets\mistcraft.ico"
+set "HAS_BRIDGE_RES="
+if defined NOEMBED goto CHECK_RES
+if not exist "%RES_DIR%\bridge-embed.exe" goto CHECK_RES
+set "HAS_BRIDGE_RES=1"
+:CHECK_RES
+if not defined HAS_BRIDGE_RES if not exist "%ICON_SRC%" goto SKIP_RES
 set "RC=rc"
 where rc >nul 2>nul
 if errorlevel 1 if exist "%WindowsSdkVerBinPath%x64\rc.exe" set "RC=%WindowsSdkVerBinPath%x64\rc.exe"
 if errorlevel 1 if exist "%WindowsSdkBinPath%x64\rc.exe" set "RC=%WindowsSdkBinPath%x64\rc.exe"
 if exist "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\rc.exe" set "RC=C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\rc.exe"
+if exist "%ICON_SRC%" copy /y "%ICON_SRC%" "%RES_DIR%\app.ico" >nul
 pushd "%RES_DIR%" || exit /b 1
-echo BRIDGE_EXE RCDATA "bridge-embed.exe" > bridge_res.rc
+if exist "bridge_res.rc" del /f /q "bridge_res.rc" >nul 2>nul
+if defined HAS_BRIDGE_RES echo BRIDGE_EXE RCDATA "bridge-embed.exe" > bridge_res.rc
+if exist "app.ico" echo 1 ICON "app.ico" >> bridge_res.rc
 "%RC%" /nologo /fo "bridge_res.res" "bridge_res.rc"
 if errorlevel 1 (
   popd
-  echo [ERROR] Failed to embed backend resource.
+  echo [ERROR] Failed to build resource file.
   exit /b 1
 )
 popd
 (
   set "RESARG=%RES_DIR%\bridge_res.res"
-  echo [BRIDGE] embedded into exe
+  echo [RES] backend and icon embedded into exe
 )
 :SKIP_RES
 

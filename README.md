@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo_dj.png" width="180" alt="Mistcraft Client">
+</p>
+
 # Mistcraft Client
 
 Minecraft Java 版终端聊天客户端，运行在 Windows x64。前端用 C++ 写终端界面，后端用 Go 处理协议并内嵌在同一个 exe 里。你可以在终端中登录服务器、收发聊天、执行指令、查看 TAB 列表、计分板和 BossBar、操作服务端容器，也可以让 Agent 通过 MCP 附着当前窗口。

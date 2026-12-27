@@ -39,6 +39,21 @@ void printUtf8(const std::string& utf8) {
     std::fflush(stdout);
 }
 
+// 给经典控制台窗口设置图标；exe 资源图标由 Windows 资源管理器/快捷方式使用。
+void applyConsoleIcon() {
+    HWND hwnd = GetConsoleWindow();
+    if (!hwnd) return;
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    HICON bigIcon = static_cast<HICON>(LoadImageW(
+        inst, MAKEINTRESOURCEW(1), IMAGE_ICON,
+        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0));
+    HICON smallIcon = static_cast<HICON>(LoadImageW(
+        inst, MAKEINTRESOURCEW(1), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
+    if (bigIcon) SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(bigIcon));
+    if (smallIcon) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(smallIcon));
+}
+
 // 取 exe 所在目录
 std::wstring exeDir() {
     wchar_t buf[MAX_PATH * 2]{};
@@ -257,6 +272,7 @@ int main(int argc, char** argv) {
         printUtf8("无法初始化终端（需要 Windows 10 及以上，且必须在真实控制台里运行）\n");
         return 1;
     }
+    applyConsoleIcon();
 
     // 本地 Client ID（config.json 的 msaClientId）只在运行时注入给后端，
     // 不写进源码或发行包；已有环境变量时优先使用环境变量。
