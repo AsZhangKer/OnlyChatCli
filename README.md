@@ -1,13 +1,13 @@
 # Mistcraft Client
 
-Minecraft Java 版终端客户端。C++ 实现界面与交互，Go 后端负责协议。
+Minecraft:Java兼容客户端，CLI终端界面，仅聊天；
 
-## 为什么是这种结构
+## 代码结构
 
-Minecraft 协议在 C++ 生态没有可用的成熟库，而各版本之间横跨 configuration 状态引入、
+使用Go语言实现后端；因为Minecraft 协议在 C++ 生态没有可用的成熟库，而各版本之间横跨 configuration 状态引入、
 物品数据组件化、聊天组件改 NBT 编码等断层，手写包表错误率极高。
 
-因此本项目把职责切开：
+总体结构表：
 
 ```
 mistcraft.exe (C++)
@@ -25,26 +25,23 @@ mistcraft.exe (C++)
   └── 加密、压缩
 ```
 
-后端只做协议适配，不参与渲染，不做区块解析，因此不存在界面卡顿。
-C++ 侧不涉及任何协议细节，只消费事件。
+后端只做基础聊天、tab等协议适配，不参与渲染，不做区块解析，因此不存在界面卡顿；
+C++ 侧不涉及任何协议细节，仅处理前端；
 
 后端支持**同时维持多个连接**：每条命令可以带 `session` 字段，事件原样带回，
 前端据此把前台的连接和挂在后台的连接分开处理。
 
-### 后端沿革与选型
+### 后端选型
 
-最初用 Node（mineflayer / node-minecraft-protocol）实现，好处是版本覆盖广（1.17 ~ 26.x），
-代价是 `node_modules` 有 515 MB，且常驻内存 90–170 MB。
-
-现在默认后端换成了 **Go + go-mc**：
+默认后端 **Go + go-mc**：
 
 | | Node 版 | Go 版（当前默认） |
 |---|---|---|
-| 分发体积 | 515 MB（node_modules + 需另装 Node） | **11 MB 单文件，无运行时依赖** |
+| 分发体积 | 515 MB（node_modules + 需另装 Node） | **10 MB 单文件，无运行时依赖** |
 | 常驻内存 | 90–170 MB | **14 MB 上下** |
 | 支持版本 | 1.17 ~ 26.x | **1.20.1** |
 
-> **版本限制**：go-mc 一个库版本只对应一个 Minecraft 版本。当前后端固定为 **1.20.1**，
+> **版本限制**：go-mc 一个库版本只对应一个 Minecraft 版本。当前支持1.17.x~1.20.x + 1.21.x ~ 26.x; 暂时不支持低版本；
 > 连其它版本会被服务器拒绝。`bridge\bridge.js`（Node 版脚本）仍然保留，
 > 需要 26.x 支持时把 `node_modules` 放回 `bridge\` 并删掉 `mistcraft-bridge.exe` 即可回退。
 > 前端启动时会**优先使用 `mistcraft-bridge.exe`**，找不到才回退到 `bridge.js`。
@@ -60,8 +57,7 @@ registryEntryHolder / NBT 等）。以后加版本通常不用改代码，重新
 
 覆盖的正式版：1.17、1.17.1、1.18、1.18.1、1.18.2、1.19、1.19.1、1.19.2、1.19.3、1.19.4、1.20、1.20.1、
 1.20.2、1.20.3、1.20.4、1.20.5、1.20.6、1.21、1.21.1、1.21.2、1.21.3、1.21.4、1.21.5、1.21.6、1.21.7、
-1.21.8、1.21.9、1.21.10、1.21.11、26.1、26.1.1、26.1.2，外加兼容模式的 26.2 / 26.3。
-**26.4 / 26.4.1（协议 778 / 779）目前没有协议定义数据，还不支持。**
+1.21.8、1.21.9、1.21.10、1.21.11、26.1、26.1.1、26.1.2，兼容模式(使用低版本协议，但是由于仅聊天，数据格式可以相同；通过欺骗服务器方式进入)：26.2 / 26.3。
 
 能力：离线登录（含 RSA + AES/CFB8 加密、zlib 压缩）、configuration 状态（known_packs / code_of_conduct，
 registry_data 跳过）、聊天收发（system_chat / player_chat / profileless_chat / 1.17 的旧 chat 包）、命令、
@@ -74,43 +70,13 @@ Enter 左键、X 右键、鼠标直接左右键点击槽位，PgUp/PgDn 翻详�
 只处理服务端打开/更新的容器。登录、配置和游戏阶段的 `transfer` 包会让当前会话重连到目标地址；群组服在同一连接上
 切子服（重新下发 Join Game / Respawn）时也会关闭旧容器并继续保持在线。
 
-本地测试（假服务器用同一份 protocol.json 扮演服务端，逐版本跑完整流程：握手 → 登录 → 配置 → 进游戏 → 聊天收发 / 命令 / 补全 / 玩家列表 / 踢出）：
+本地测试
 
 ```
 cd bridge-go
 go test .        # TestGenAllVersions: 32 个版本名；TestGenEncryptedCompressed: 21 套协议文件的加密+压缩
 ```
 
-## 界面结构
-
-整屏按 **7 : 3** 切成左右两栏，最下面一行是常驻快捷键提示栏：
-
-```
-┌───────────────────────────────────────────┬──────────────────┐
-│ 左栏：服务器列表 / 表单 / 账户 / 聊天        │ 右栏：常驻信息     │
-│                                           │  2026-11-30      │
-│                                           │  19:25:03        │
-│                                           │  Windows 10      │
-│                                           │                  │
-│                                           │  后台连接 (1)     │
-│                                           │  > 生存服         │
-│                                           │    游戏中  28ms   │
-├───────────────────────────────────────────┴──────────────────┤
-│ ↑↓ 选择  Enter 连接  A 添加  E 编辑  D 删除  C 账户  R 刷新 … │ ← 常驻提示栏
-└──────────────────────────────────────────────────────────────┘
-```
-
-最后一行蓝底白字，**任何页面都显示**，内容跟着当前页面和焦点自动变化。
-
-左栏在四个界面之间切换：
-
-```
-ServerList  ←→  AccountList
-    │                 
-    ├─ A/E ──→ ServerEdit
-    │
-    └─ Enter ──→ Chat  ←→  Help / PlayerList（面板）
-```
 
 | 界面 | 说明 |
 |---|---|
@@ -331,15 +297,15 @@ npm install
 > 第一次用正版账户连服时一定会要求一次授权（大约十几秒）。授权完成前进不了游戏，
 > 此时发消息会提示「正在等正版授权」，不会静默失败。
 
-**微软 Client ID**：源码仓库不包含任何 Client ID。正式发行版在构建时由维护者从本机注入
-一份内置 Client ID，因此开箱即可正版登录；源码构建或本地开发需要自行配置：
+**微软 Client ID**：正式发行版在构建时注入内置 Client ID，开箱即可正版登录；
+源码仓库不保存该值，源码构建或本地开发需要自行配置：
 
 ```
 set MISTCRAFT_CLIENT_ID=你的 Azure 应用 ID
 ```
 
 也可以把 ID 写到本地 `config.json`（与 EXE 同目录，已被 `.gitignore` 排除）的
-`msaClientId` 字段，程序启动时会注入给后端（优先级高于发行版内置值）：
+`msaClientId` 字段，程序启动时会注入给后端，并覆盖发行版内置值：
 
 ```json
 { "msaClientId": "你的 Azure 应用 ID" }
@@ -564,7 +530,7 @@ mistcraft.exe --help
 }
 ```
 
-只保存用户名、认证方式、正版账户的 UUID／登录状态与服务器地址。
+只保存用户名、认证方式、正版账户的 UUID／登录状态与服务器地址；本地可额外填写 `msaClientId`（微软 Client ID，不提交到 Git）。
 微软令牌交给后端放在 `msa-cache` 目录，配置文件里不存 token。
 首次运行不会预置任何服务器。
 
@@ -609,21 +575,7 @@ mistcraft.exe --help
 - 分节符清洗、异常包捕获，不会因单个畸形包崩溃
 - 聊天记录导出
 
-未实现：
 
-- 区块与实体渲染（聊天客户端不需要）
-- 物品栏操作
-- 1.21.6+ 的新式对话窗的完整交互（目前自动拒绝）
-
-### 两个后端的能力差异
-
-前端支持**按需选择后端**，用 `--backend` 参数控制：
-
-```
-mistcraft.exe                          # auto：有 Go 用 Go，否则 Node
-mistcraft.exe --backend go             # 强制 Go（轻量，1.20.x）
-mistcraft.exe --backend node           # 强制 Node（全版本，需 node_modules）
-```
 
 | 能力 | Go 后端（默认） | Node 后端 |
 |---|---|---|
@@ -637,13 +589,6 @@ mistcraft.exe --backend node           # 强制 Node（全版本，需 node_modu
 | 移动包反作弊兼容 | ✅（20Hz 补发） | ✅ |
 | 自动版本探测 | ❌ 固定 1.20.x | ✅ |
 
-**怎么选**：
-
-- 连 1.20 / 1.20.1 服务器、想要最小体积 → 用 Go（默认，什么都不用加）
-- 连 1.21.x / 26.x 服务器 → 用 Node：在 `bridge\` 目录执行 `npm install`，
-  然后加 `--backend node` 启动
-
-`bridge\` 里已经带了 `package.json` 和 `bridge.js`，只需要补 `node_modules`。
 
 ### 移动包与反作弊兼容
 
@@ -651,19 +596,6 @@ mistcraft.exe --backend node           # 强制 Node（全版本，需 node_modu
 没有按时上报 tick，长时间挂机会持续累加违规。原版客户端即使站着不动，
 也是每 tick 报一次 `onGround`、每秒补一次完整坐标。
 
-Go 后端按同样的节奏补包（`bridge-go/move.go`）：
-
-- 每 50ms 一个 tick
-- 每个 tick 发 `ServerboundMovePlayerStatusOnly`（只带 `onGround`）
-- 每 20 个 tick（1 秒）发一次 `ServerboundMovePlayerPos`（完整坐标）
-- 收到服务器传送包后回 `ServerboundAcceptTeleportation` 确认
-
-> 1.21.2+ 还有 `ServerboundTickEnd` 包（客户端每 tick 结束都要发），
-> 那是 Node 后端在 26.x 上处理的东西。**1.20.1 没有这个包**，所以 Go 后端不需要补。
-
-因为移动包由独立 goroutine 定时发送，会和聊天/补全的写操作并发，
-而 go-mc 的 `Conn.WritePacket` 没有并发保护，所以给连接的 `Writer`
-套了一层互斥锁（`lockedWriter`），保证整包原子写出。
 
 ### 服务器地址解析（含 SRV）
 
@@ -678,7 +610,7 @@ Go 后端按同样的节奏补包（`bridge-go/move.go`）：
 | `example.com` | `mc.example.com:23233` | ✅ |
 | `example.org` | `server.example.org:30050` | ✅ |
 
-之前这俩连不上，就是因为前端固定拼 `host:25565`，go-mc 只在地址不带端口时才查 SRV，
+之前这类服务器连不上，就是因为前端固定拼 `host:25565`，go-mc 只在地址不带端口时才查 SRV，
 于是永远连到 25565、被拒。现在 `srvAddr()` 会把「默认端口 + 域名」还原成不带端口的写法
 交给 go-mc 处理，握手地址保持正确。**填 IP 时不查 SRV**，按写的端口直连。
 
@@ -703,38 +635,4 @@ nbt: fail to decode tag "": unknown field "damage_type"
 - 控制台中文输入依赖系统 IME
 - 窗口宽度小于 60 列时不显示右栏（空间不够，退化为单栏）
 
-## 开发说明
-
-渲染层与终端无关，可用自检程序验证各界面排版（自动使用临时配置目录，不碰真实配置）：
-
-```
-g++ -std=c++20 -O1 -Isrc -I. -o build/selftest.exe src/selftest.cpp src/app.cpp src/app_mcp.cpp src/config.cpp -luser32
-build/selftest.exe
-```
-
-MCP 回归测试：先运行 `build.bat release`，然后在 x64 MSVC 开发者命令行里从仓库根目录执行（测试服只监听回环地址，不使用真实账号）：
-
-```bat
-cl /nologo /std:c++20 /utf-8 /EHsc /MT /DNOMINMAX /DMISTCRAFT_NO_LOG /Isrc /Fo:build\\ /Fe:build\mcp-test-window.exe tools\mcp-test-window.cpp src\app.cpp src\app_mcp.cpp src\mcp.cpp src\config.cpp /link user32.lib bcrypt.lib advapi32.lib
-python tools\verify-mcp.py build\release\mistcraft.exe build\mcp-test-window.exe
-```
-
-端到端冒烟测试（自动起本地服务器、启动客户端、发消息、校验）：
-
-```
-powershell -ExecutionPolicy Bypass -File tools/smoke-test.ps1 -Version 1.21.4 -Port 25566
-```
-
-多会话后端测试（两个连接同时在线）：
-
-```
-cd bridge
-node test-sessions.mjs
-```
-
-本地测试服务器可单独启动：
-
-```
-cd bridge
-node mock-server.mjs 1.21.4 25566
-```
+正版登录使用本人另一个项目 PCL-CE-KER 的 Client ID（已注入正式发行版，不写入源码仓库），登录时请求的 ID 与项目名称不符是正常的；
