@@ -27,6 +27,8 @@
 
 namespace mist {
 
+inline constexpr const char* kClientVersion = "0.1.0";
+
 // 左栏宽度：整屏按 7:3 切开，左栏至少 24 列（窗口太窄时退化为单栏）
 inline int splitLeftWidth(int total) {
     if (total < 60) return total;
@@ -314,6 +316,8 @@ public:
     const std::string& mcpNotice() const { return mcpNotice_; }
     bool nfFont() const { return cfg_.nfFont; }
     int settingsSel() const { return settingsSel_; }
+    bool settingsEditing() const { return settingsEditing_; }
+    const std::string& settingsEditBuffer() const { return settingsEdit_; }
     std::string mcpOperate(const std::string& name, const std::string& arguments);
 
     // ── 渲染访问器 ──
@@ -558,6 +562,8 @@ private:
     bool showPlayers_ = false;
     bool showBossbars_ = false;
     int settingsSel_ = 0;
+    bool settingsEditing_ = false;
+    std::string settingsEdit_;
     Screen mcpReturn_ = Screen::ServerList;
     int width_ = 100;
     int height_ = 30;

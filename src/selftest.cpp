@@ -590,7 +590,11 @@ int main() {
     const auto settingsText = plainize(mist::tui::render(setApp, W, H));
     const bool settingsOpen = setApp.screen() == mist::Screen::Settings &&
         setApp.settingsSel() == 0 && settingsText.find("MCP") != std::string::npos &&
-        settingsText.find("NF字体") != std::string::npos && settingsText.find("关") != std::string::npos;
+        settingsText.find("NF字体") != std::string::npos && settingsText.find("关") != std::string::npos &&
+        settingsText.find("聊天页滚动行数") != std::string::npos &&
+        settingsText.find("版本号") != std::string::npos &&
+        settingsText.find("0.1.0") != std::string::npos &&
+        setApp.config().scrollStep == 1;
     press(setApp, mist::Key::Down);
     const bool settingsDown = setApp.settingsSel() == 1;
     typeChar(setApp, L' ');
@@ -610,15 +614,42 @@ int main() {
     press(setApp, mist::Key::Down);
     press(setApp, mist::Key::Enter);
     const bool nfOffSaved = !setApp.nfFont() && !mist::loadConfig().nfFont;
+    // 聊天页滚动行数：默认 1，只能输入 1~8，Enter/Space 进入编辑
+    press(setApp, mist::Key::Down);
+    const bool scrollRowSelected = setApp.settingsSel() == 2;
+    press(setApp, mist::Key::Enter);
+    const bool scrollEditOpen = setApp.settingsEditing();
+    typeChar(setApp, L'9');
+    const bool scrollReject9 = setApp.settingsEditBuffer().empty();
+    typeChar(setApp, L'8');
+    press(setApp, mist::Key::Enter);
+    const bool scrollSet8 = !setApp.settingsEditing() && setApp.config().scrollStep == 8 &&
+        mist::loadConfig().scrollStep == 8;
+    typeChar(setApp, L' ');
+    const bool spaceEditsScroll = setApp.settingsEditing();
+    typeChar(setApp, L'1');
+    press(setApp, mist::Key::Enter);
+    const bool scrollRestore1 = setApp.config().scrollStep == 1 && mist::loadConfig().scrollStep == 1;
+    press(setApp, mist::Key::Down);
+    const auto versionRowText = plainize(mist::tui::render(setApp, W, H));
+    const bool versionRow = setApp.settingsSel() == 3 &&
+        versionRowText.find("版本号") != std::string::npos &&
+        versionRowText.find("0.1.0") != std::string::npos;
+    press(setApp, mist::Key::Enter);
+    const bool versionReadOnly = setApp.screen() == mist::Screen::Settings;
+    const bool scrollSettingsOK = scrollRowSelected && scrollEditOpen && scrollReject9 && scrollSet8 &&
+        spaceEditsScroll && scrollRestore1 && versionRow && versionReadOnly;
     const bool settingsPageOK = settingsOpen && nfOn && mcpFromSettings && mcpBackToSettings &&
-        backHome && nfOffSaved;
+        backHome && nfOffSaved && scrollSettingsOK;
     if (!settingsPageOK) {
         std::cout << "  settings detail: open=" << settingsOpen << " nfOn=" << nfOn
                   << " mcpFrom=" << mcpFromSettings << " backSettings=" << mcpBackToSettings
-                  << " home=" << backHome << " nfOff=" << nfOffSaved << std::endl;
+                  << " home=" << backHome << " nfOff=" << nfOffSaved
+                  << " scroll=" << scrollSettingsOK << " sel=" << setApp.settingsSel()
+                  << " step=" << setApp.config().scrollStep << std::endl;
         std::cout << "  settingsText=[" << settingsText.substr(0, 240) << "]\n";
     }
-    std::cout << "settings page (I, MCP, NF font, Up/Down, Enter/Space): "
+    std::cout << "settings page (I, MCP, NF font, scroll rows 1-8, version, Up/Down, Enter/Space): "
               << (settingsPageOK ? "PASS" : "FAIL") << std::endl;
     return settingsOK && copyOK && lockOK && unlockOK && containerOK && hudOK && settingsPageOK ? 0 : 1;
 }

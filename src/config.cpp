@@ -157,6 +157,8 @@ Config loadConfig() {
         cfg.lastAccount = j.value("lastAccount", "");
         cfg.lastServer = j.value("lastServer", "");
         cfg.scrollStep = j.value("scrollStep", 1);
+        if (cfg.scrollStep < 1) cfg.scrollStep = 1;
+        if (cfg.scrollStep > 8) cfg.scrollStep = 8;
         cfg.showPlayerList = j.value("showPlayerList", false);
         cfg.nfFont = j.value("nfFont", false);
     } catch (...) {
@@ -187,7 +189,10 @@ bool saveConfig(const Config& cfg) {
     }
     j["lastAccount"] = cfg.lastAccount;
     j["lastServer"] = cfg.lastServer;
-    j["scrollStep"] = cfg.scrollStep;
+    int step = cfg.scrollStep;
+    if (step < 1) step = 1;
+    if (step > 8) step = 8;
+    j["scrollStep"] = step;
     j["showPlayerList"] = cfg.showPlayerList;
     j["nfFont"] = cfg.nfFont;
 

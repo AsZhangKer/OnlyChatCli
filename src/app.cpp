@@ -278,6 +278,8 @@ void App::enterServerList() {
     screen_ = Screen::ServerList;
     panel_ = Panel::None;
     focus_ = Focus::Left;
+    settingsEditing_ = false;
+    settingsEdit_.clear();
     dirty_ = true;
 }
 
@@ -293,6 +295,8 @@ void App::enterSettings() {
     panel_ = Panel::None;
     focus_ = Focus::Left;
     settingsSel_ = 0;
+    settingsEditing_ = false;
+    settingsEdit_.clear();
     dirty_ = true;
 }
 
@@ -2609,28 +2613,73 @@ void App::onKeyServerList(const InputEvent& ev) {
 // ─────────────────────────── 按键：设置 ───────────────────────────
 
 void App::onKeySettings(const InputEvent& ev) {
+    constexpr int kItems = 4; // MCP / NF字体 / 聊天页滚动行数 / 版本号
+
+    if (settingsEditing_) {
+        switch (ev.key) {
+            case Key::Esc:
+                settingsEditing_ = false;
+                settingsEdit_.clear();
+                dirty_ = true;
+                return;
+            case Key::Backspace:
+                settingsEdit_.clear();
+                dirty_ = true;
+                return;
+            case Key::Enter: {
+                if (!settingsEdit_.empty()) {
+                    int v = settingsEdit_[0] - '0';
+                    if (v < 1) v = 1;
+                    if (v > 8) v = 8;
+                    cfg_.scrollStep = v;
+                    saveCfg();
+                }
+                settingsEditing_ = false;
+                settingsEdit_.clear();
+                dirty_ = true;
+                return;
+            }
+            case Key::Char:
+                // 单数字输入：只接受 1~8，最高就是 8；再输入会替换当前数字。
+                if (ev.ch >= L'1' && ev.ch <= L'8') {
+                    settingsEdit_.assign(1, static_cast<char>('0' + (ev.ch - L'0')));
+                    dirty_ = true;
+                }
+                return;
+            default:
+                return;
+        }
+    }
+
     auto activate = [&]() {
         if (settingsSel_ == 0) {
             mcpReturn_ = Screen::Settings;
             screen_ = Screen::McpSettings;
             focus_ = Focus::Left;
             dirty_ = true;
-        } else {
+        } else if (settingsSel_ == 1) {
             cfg_.nfFont = !cfg_.nfFont;
             saveCfg();
             dirty_ = true;
+        } else if (settingsSel_ == 2) {
+            settingsEditing_ = true;
+            settingsEdit_.clear();
+            dirty_ = true;
         }
+        // 3 = 版本号（只显示，Enter/Space 无操作）
     };
     switch (ev.key) {
         case Key::Esc:
+            settingsEditing_ = false;
+            settingsEdit_.clear();
             enterServerList();
             return;
         case Key::Up:
-            settingsSel_ = (settingsSel_ + 1) % 2;
+            settingsSel_ = (settingsSel_ + kItems - 1) % kItems;
             dirty_ = true;
             return;
         case Key::Down:
-            settingsSel_ = (settingsSel_ + 1) % 2;
+            settingsSel_ = (settingsSel_ + 1) % kItems;
             dirty_ = true;
             return;
         case Key::Enter:

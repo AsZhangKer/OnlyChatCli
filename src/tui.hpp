@@ -1673,6 +1673,13 @@ inline std::vector<std::string> renderSettings(const App& app, int width, int he
     item(0, nf::plug, "MCP", mcpState, "Agent 接入设置：启用、复制配置（进入 MCP 设置页）");
     item(1, nf::font, "NF字体", app.nfFont() ? "开" : "关",
          "Nerd Font 图标与符号（打开后整体界面使用 NF 字符）");
+    const std::string stepValue = app.settingsEditing()
+                                      ? ("[ " + app.settingsEditBuffer() + "_ ]")
+                                      : std::to_string(app.config().scrollStep);
+    item(2, nf::chevron, "聊天页滚动行数", stepValue,
+         app.settingsEditing() ? "输入 1-8，Enter 保存，Esc 取消（最高 8）"
+                               : "鼠标滚轮每格滚动行数，默认 1，最高 8（Enter / Space 修改）");
+    item(3, nf::info, "版本号", kClientVersion, "Mistcraft Client 版本号（只读）");
 
     while (static_cast<int>(lines.size()) < height)
         lines.push_back(pad(std::string(kPanel) + kReset));
