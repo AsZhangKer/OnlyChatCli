@@ -64,7 +64,7 @@ var (
 func FindVersion(name string) (mcVersionDef, bool) {
 	switch name {
 	case "26.2":
-		return mcVersionDef{Version: "26.2", Protocol: 776, Data: "26.1"}, true
+		return mcVersionDef{Version: "26.2", Protocol: 776, Data: "26.2"}, true
 	case "26.3", "26.x", "26":
 		return mcVersionDef{Version: "26.3", Protocol: 777, Data: "26.3"}, true
 	}
